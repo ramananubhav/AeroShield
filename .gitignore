@@ -1,0 +1,55 @@
+# AERO-SHIELD — Stage-1 clean baseline (.gitignore)
+# Curated for private GitHub staging. See audit §10/§17.
+
+# --- Python virtual environments ---
+.venv/
+venv/
+ENV/
+
+# --- Python caches ---
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.coverage
+htmlcov/
+
+# --- Run logs / telemetry captures (large, regenerated) ---
+# Keep ONLY runs/benchmark/v3/BENCH-V3-FULL.jsonl (canonical, SHA-pinned).
+runs/*
+!runs/benchmark/
+runs/benchmark/*
+!runs/benchmark/v3/
+runs/benchmark/v3/*
+!runs/benchmark/v3/BENCH-V3-FULL.jsonl
+
+# --- SITL / simulator artefacts ---
+*.tlog
+*.tlog.raw
+eeprom.bin
+*.bin
+*.log
+
+# --- ArduPilot vendored tree (use submodule/pin instead) ---
+ardupilot/
+build/
+dist/
+*.egg-info/
+
+# --- IDE / agents / OS ---
+.vscode/
+.idea/
+.agents/
+.claude/
+.DS_Store
+Thumbs.db
+
+# --- Demo videos / large media (attach via Releases, not tree) ---
+*.mp4
+*.avi
+*.mov
+
+# --- Secrets (must never be committed) ---
+.env
+*.pem
+*.key

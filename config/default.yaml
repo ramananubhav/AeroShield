@@ -1,0 +1,126 @@
+# AERO-SHIELD Default Configuration
+# PUSHPAK Grand Challenge 2026 — Drone IDS
+
+system:
+  name: "AERO-SHIELD"
+  version: "0.1.0"
+  drone_id: "UAV-01"
+  flight_id: "FLIGHT-001"
+
+ingestion:
+  mavlink:
+    connection: "udp:127.0.0.1:14550"
+    system_id: 1
+    component_id: 1
+  log:
+    format: "tlog"  # tlog, bin, ulog
+    speed: 1.0      # replay speed multiplier
+  pcap:
+    interface: "any"
+
+detection:
+  level0:
+    enabled: true
+    max_position_speed: 25.0    # m/s
+    max_velocity: 25.0          # m/s
+    max_climb_rate: 10.0        # m/s
+    min_battery_voltage: 10.0   # volts
+    max_altitude: 10000.0       # meters
+  level1:
+    enabled: true
+    max_message_rate: 100       # Hz
+    telemetry_gap_threshold: 1.0  # seconds
+    known_system_ids: [1]
+    known_component_ids: [1, 200]
+  level2:
+    enabled: true
+    gps_imu_threshold: 5.0      # m/s disagreement
+    gps_velocity_threshold: 10.0 # m/s disagreement
+    min_gps_satellites: 6
+    min_gps_fix: 3
+    # R009 sub-checks merged from Path B (Step 2)
+    baro_alt_threshold: 300.0          # m, GPS-alt vs baro-alt disagreement
+    imu_magnitude_threshold: 50.0      # deg/s, merged IMU angular-rate magnitude
+    velocity_magnitude_threshold: 30.0 # m/s, merged GPS velocity magnitude
+    max_cyber_physical_age: 5.0        # s, max age for merged rate checks (data presence guard)
+  level3:
+    enabled: true
+    flight_phases:
+      - DISARMED
+      - ARMING
+      - ARMED
+      - TAKEOFF
+      - CLIMB
+      - CRUISE
+      - MANEUVER
+      - DESCENT
+      - LANDING
+      - LANDED
+      - RTL
+      - LOITER
+      - MISSION
+      - FAILSAFE
+      - EMERGENCY
+    phase_thresholds:
+      TAKEOFF:
+        max_speed: 5.0
+        max_climb: 5.0
+        position_tolerance: 2.0
+      CLIMB:
+        max_speed: 10.0
+        max_climb: 8.0
+        position_tolerance: 5.0
+      CRUISE:
+        max_speed: 25.0
+        max_climb: 3.0
+        position_tolerance: 10.0
+      TURN:
+        max_speed: 15.0
+        max_climb: 3.0
+        position_tolerance: 15.0
+      DESCENT:
+        max_speed: 10.0
+        max_climb: 5.0
+        position_tolerance: 5.0
+      LANDING:
+        max_speed: 4.0
+        max_climb: 2.0
+        position_tolerance: 2.0
+
+fusion:
+  alert_threshold: 15.0
+  min_confidence: 0.3
+  risk_scores:
+    communication: 70
+    navigation: 95
+    command: 95
+    telemetry: 60
+    mission: 80
+    integrity: 85
+    cyber_physical: 85
+  decay_rates:
+    communication: 0.1
+    navigation: 0.02
+    command: 0.02
+    telemetry: 0.05
+    mission: 0.02
+    integrity: 0.02
+    cyber_physical: 0.02
+  risk_levels:
+    LOW: [0, 30]
+    ELEVATED: [31, 60]
+    HIGH: [61, 80]
+    CRITICAL: [81, 100]
+
+alerting:
+  min_confidence: 0.5
+  log_file: "runs/alerts.jsonl"
+  evidence_dir: "runs/evidence"
+
+benchmark:
+  ground_truth_file: "data/scenarios/ground_truth.jsonl"
+  results_dir: "runs/benchmark"
+
+dashboard:
+  port: 8501
+  refresh_rate: 1.0  # seconds

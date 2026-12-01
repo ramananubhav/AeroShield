@@ -1,0 +1,33 @@
+AERO-SHIELD FULL PORTABLE PACKAGE
+Date: 2026-09-25
+
+Project source:
+aero-shield/
+
+ArduPilot source:
+ardupilot/
+
+UI reference:
+ui-reference/DroneIDS.html
+
+Environment manifests:
+environment/
+
+Portable scripts:
+portable/
+
+Windows instructions:
+windows/
+
+Excluded:
+.venv
+ArduPilot build artifacts
+WSL distribution
+Docker installation
+Mission Planner installation
+
+Latest known full test:
+356 passed, 5 skipped
+
+Benchmark SHA256:
+009bb35afd3cc9f3f7f6c09292896f1f5a139145705f8c877e9c2cd17473b247

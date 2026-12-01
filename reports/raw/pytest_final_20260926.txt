@@ -1,0 +1,51 @@
+AERO-SHIELD final test run
+date: Sat Sep 26 02:45:32 IST 2026  host: 6.18.33.2-microsoft-standard-WSL2  python: Python 3.11.16  pytest: pytest 9.1.1
+cwd: /home/vinit/DroneIDS/AERO-SHIELD-FULL-PORTABLE-20260925/aero-shield
+benchmark sha before: 009bb35afd3cc9f3f7f6c09292896f1f5a139145705f8c877e9c2cd17473b247  runs/benchmark/v3/BENCH-V3-FULL.jsonl
+
+================================================================
+$ .venv/bin/python -m pytest tests/test_dashboard.py tests/test_live_ingestion.py tests/test_api_canonical.py -q
+================================================================
+...........................................                              [100%]
+43 passed in 2.42s
+exit code: 0
+
+================================================================
+$ .venv/bin/python -m pytest tests/test_active_harness.py -q
+================================================================
+..............................                                           [100%]
+30 passed in 168.51s (0:02:48)
+exit code: 0
+
+================================================================
+$ .venv/bin/python -m pytest tests/test_benchmark_v3.py -q
+================================================================
+.......................                                                  [100%]
+23 passed in 195.90s (0:03:15)
+exit code: 0
+
+================================================================
+$ .venv/bin/python -m pytest tests/ -q
+================================================================
+.............................................................sssss...... [ 18%]
+........................................................................ [ 36%]
+........................................................................ [ 54%]
+........................................................................ [ 72%]
+........................................................................ [ 90%]
+.....................................                                    [100%]
+=============================== warnings summary ===============================
+tests/test_live_dashboard_runtime.py: 28 warnings
+  /home/vinit/DroneIDS/AERO-SHIELD-FULL-PORTABLE-20260925/aero-shield/src/dashboard/app.py:1: DeprecationWarning: invalid escape sequence '\S'
+    """
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_ardupilot_parser.py:244: bench .log sidecar missing
+SKIPPED [1] tests/test_ardupilot_parser.py:259: bench .bin missing
+SKIPPED [1] tests/test_ardupilot_parser.py:275: bench .bin missing
+SKIPPED [1] tests/test_ardupilot_parser.py:291: flight .log sidecar missing
+SKIPPED [1] tests/test_ardupilot_parser.py:313: flight .log sidecar missing
+392 passed, 5 skipped, 28 warnings in 370.57s (0:06:10)
+exit code: 0
+
+benchmark sha after: 009bb35afd3cc9f3f7f6c09292896f1f5a139145705f8c877e9c2cd17473b247  runs/benchmark/v3/BENCH-V3-FULL.jsonl

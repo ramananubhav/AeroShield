@@ -1,0 +1,247 @@
+Yes. Let's do a **completely fresh restart of the working stack** today, but **do not reset SITL parameters or erase the mission yet**. That way we preserve your current mission and only restart the processes.
+
+Your working topology is:
+
+```text
+ArduCopter SITL
+      │
+      ├── UDP 14551 → Mission Planner
+      │
+      └── UDP 14552 → AERO-SHIELD
+                         │
+                         ├── FastAPI :5000
+                         └── Dashboard :8501
+```
+
+## Step 0 — Stop old processes
+
+In **Ubuntu-22.04**, open a terminal:
+
+```bash
+pkill -f arducopter 2>/dev/null || true
+pkill -f sim_vehicle.py 2>/dev/null || true
+pkill -f mavproxy.py 2>/dev/null || true
+pkill -f mavlink_router.py 2>/dev/null || true
+pkill -f "main.py live-api" 2>/dev/null || true
+pkill -f streamlit 2>/dev/null || true
+sleep 2
+```
+
+Check ports:
+
+```bash
+ss -lunp | grep -E ':(14550|14551|14552|5000|8501|5762)\b' || true
+```
+
+Ideally nothing is listening.
+
+---
+
+# Terminal 1 — Start ArduCopter SITL
+
+```bash
+cd ~/DroneIDS/aero-shield-handoff
+source .venv/bin/activate
+
+cd ~/ardupilot
+
+python Tools/autotest/sim_vehicle.py \
+  -v ArduCopter \
+  -L AERO_SHIELD \
+  --speedup 1 \
+  --out=udp:127.0.0.1:14551 \
+  --out=udp:127.0.0.1:14552
+```
+
+### Important
+
+**Do not use `-w` right now.**
+
+`-w` would wipe the simulated EEPROM/parameters and can remove the mission you already uploaded.
+
+Wait until SITL starts and you see normal ArduCopter output.
+
+Leave this terminal running.
+
+---
+
+# Terminal 2 — Start AERO-SHIELD
+
+Open another Ubuntu terminal:
+
+```bash
+cd ~/DroneIDS/aero-shield-handoff
+source .venv/bin/activate
+
+python main.py live-api -c udp:127.0.0.1:14552
+```
+
+Wait for:
+
+```text
+MAVLink connected to udp:127.0.0.1:14552
+```
+
+and:
+
+```text
+Uvicorn running on http://0.0.0.0:5000
+```
+
+Leave it running.
+
+---
+
+# Terminal 3 — Start the GUI
+
+Open another Ubuntu terminal:
+
+```bash
+cd ~/DroneIDS/aero-shield-handoff
+source .venv/bin/activate
+
+python main.py dashboard
+```
+
+Open in Chrome:
+
+```text
+http://localhost:8501
+```
+
+Select:
+
+**LIVE OPERATIONS**
+
+---
+
+# Step 4 — Open Mission Planner
+
+On Windows, launch:
+
+```powershell
+& "C:\Program Files (x86)\Mission Planner\MissionPlanner.exe"
+```
+
+In Mission Planner:
+
+```text
+Connection: UDP
+Port: 14551
+```
+
+Then click:
+
+**CONNECT**
+
+---
+
+# Step 5 — Wait for the clean baseline
+
+Before touching the mission, check Mission Planner.
+
+We want:
+
+```text
+DISARMED
+Ready to Arm
+GPS: Fixed
+Satellites: ~10+
+Mode: STABILIZE
+Groundspeed: ~0
+```
+
+And AERO-SHIELD should show:
+
+```text
+MAVLINK CONNECTED
+STABILIZE
+DISARMED
+GPS FIX
+Position available
+Risk 0 / LOW
+No active threats
+Dropped 0
+Errors 0
+```
+
+The API can confirm everything:
+
+```bash
+curl -s http://127.0.0.1:5000/api/ids/status | python -m json.tool
+```
+
+---
+
+# Step 6 — Verify the new fixes
+
+Run:
+
+```bash
+curl -s http://127.0.0.1:5000/api/ids/telemetry | python -m json.tool
+```
+
+We specifically want:
+
+```text
+flight_mode: STABILIZE
+armed: false
+position: present
+gps_quality.fix_type: valid
+```
+
+and:
+
+```text
+alerts: 0
+risk: low
+```
+
+---
+
+# Very important before we fly
+
+Do **not** immediately press ARM.
+
+First confirm these four things:
+
+```text
+1. Mission Planner connected ✅
+2. AERO-SHIELD connected ✅
+3. Clean baseline = 0 alerts ✅
+4. AERO-SHIELD armed state matches Mission Planner ✅
+```
+
+Then we'll go:
+
+```text
+Mission already uploaded
+        ↓
+DATA
+        ↓
+ARM
+        ↓
+AUTO
+        ↓
+Resume Mission if necessary
+        ↓
+TAKEOFF
+        ↓
+WP1 → WP2 → WP3...
+        ↓
+AERO-SHIELD live path
+```
+
+## One more thing
+
+Because we're restarting **without `-w`**, your previously uploaded mission should normally remain in SITL. We will verify that before starting the flight.
+
+### Do this now
+
+Start **Terminal 1, Terminal 2, and Terminal 3** exactly as above, connect Mission Planner, and then run:
+
+```bash
+curl -s http://127.0.0.1:5000/api/ids/status | python -m json.tool
+```
+
+Send me that output. Then I'll take you through **mission verification → ARM → AUTO → actual simulated flight** step by step.

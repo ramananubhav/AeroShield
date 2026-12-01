@@ -1,0 +1,55 @@
+AERO-SHIELD final_proposal_source consistency audit  2026-09-26 12:20:47 IST
+
+PASS  benchmark SHA canonical                             009bb35afd3cc9f3f7f6c09292896f1f5a139145705f8c877e9c2cd17473b247
+PASS  evidence_freeze SHA before/after                    
+PASS  benchmark records 30                                30
+PASS  TP/FP/FN/TN 29/0/0/14                               
+PASS  distinct scenario IDs 15                            15
+PASS  variants 16                                         
+PASS  reruns 9                                            
+PASS  latency median 0.325                                0.325
+PASS  latency zeros 12 of 25                              
+PASS  unique TP 18                                        18
+PASS  engine p95 range 0.16-0.65                          0.163..0.648
+PASS  fixed runs 6                                        
+PASS  duration 11652 s                                    11652
+PASS  events 210265                                       210265
+PASS  distance 15516 / armed 15515                        15516/15515
+PASS  alerts 40                                           40
+PASS  FP/h 0.62                                           
+PASS  FP/km 0.13                                          
+PASS  13/h 4.0; 13/km 0.84                                
+PASS  LIVE_ALERTS fixed-stack rows 40                     {('R014', 'controlled-attack'): 1, ('R004', 'artifact'): 11, ('R006', 'artifact'): 11, ('R006', 'operator'): 11, ('R009', 'suspected-false-positive'): 2, ('R003', 'genuine-anomaly'): 4}
+PASS  R014 3.5 ms to event                                
+PASS  R014 3.7 / 22.1 ms                                  
+PASS  LOW at 17.6 s; 0 at 22.6                            
+PASS  risk peak 80.8                                      
+PASS  final counters 0 dropped/errors                     
+PASS  live CPU 1.15 / 15.6; RSS 89.8; 17.6 eps            
+PASS  stress CPU 11.7/43.0/5.4/16.4                       
+PASS  sustained eps                                       
+PASS  pytest 392 passed 5 skipped                         
+PASS  pytest 43/30/23                                     
+PASS  exists FINAL_PROPOSAL_SOURCE_PACK.md                
+PASS  exists FINAL_PROPOSAL_EVIDENCE_MATRIX.csv           
+PASS  exists OBJECTIVE2_REQUIREMENT_MAPPING.csv           
+PASS  exists FINAL_ATTACK_VECTOR_MATRIX.csv               
+PASS  exists FINAL_RULE_CATALOGUE.md                      
+PASS  exists FINAL_BENCHMARK_REPORT.md                    
+PASS  exists FINAL_LIVE_VALIDATION_REPORT.md              
+PASS  exists FINAL_PERFORMANCE_REPORT.md                  
+PASS  exists FINAL_DISTANCE_REPORT.md                     
+PASS  exists FINAL_VALIDATION_REPORT.md                   
+PASS  exists FINAL_TEST_CASE_MATRIX.csv                   
+PASS  exists FINAL_ARCHITECTURE_DESCRIPTION.md            
+PASS  exists FINAL_DATA_FEATURE_REPORT.md                 
+PASS  exists FINAL_INTEGRATION_REPORT.md                  
+PASS  exists FINAL_LIMITATIONS.md                         
+PASS  exists FINAL_DEMO_SUMMARY.md                        
+PASS  csv well-formed FINAL_PROPOSAL_EVIDENCE_MATRIX.csv  37 rows, widths {11}
+PASS  csv well-formed OBJECTIVE2_REQUIREMENT_MAPPING.csv  39 rows, widths {8}
+PASS  csv well-formed FINAL_ATTACK_VECTOR_MATRIX.csv      7 rows, widths {11}
+PASS  csv well-formed FINAL_TEST_CASE_MATRIX.csv          10 rows, widths {10}
+PASS  stale numbers only in stale/forbidden context       
+PASS  evidence copies checked                             all raw files compared
+SUMMARY: 52 pass, 0 fail

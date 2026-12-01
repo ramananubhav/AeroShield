@@ -1,0 +1,619 @@
+{
+  "host": "i5-12450H WSL2 Ubuntu 22.04",
+  "measured_at_epoch": 1790369834.1089613,
+  "duration_s": 630.3,
+  "ids_events_delta": 11102,
+  "ids_dropped_end": 0,
+  "ids_queue_size_end": 0,
+  "ids_errors_end": 0,
+  "ids_callback_errors_end": 0,
+  "ids_queue_size_max_sampled": 0,
+  "ids_dropped_max_sampled": 0,
+  "api_samples_10s": [
+    {
+      "t": 10.0,
+      "events": 61986,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 20.0,
+      "events": 62157,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 29.2,
+      "events": 62329,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 39.3,
+      "events": 62500,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 49.3,
+      "events": 62675,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 58.5,
+      "events": 62845,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 68.5,
+      "events": 63016,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 78.5,
+      "events": 63191,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 87.7,
+      "events": 63361,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 97.7,
+      "events": 63532,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 107.7,
+      "events": 63703,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 117.7,
+      "events": 63877,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 127.0,
+      "events": 64048,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 137.0,
+      "events": 64219,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 147.0,
+      "events": 64389,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 156.2,
+      "events": 64570,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 166.2,
+      "events": 64741,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 176.2,
+      "events": 64911,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 185.5,
+      "events": 65082,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 195.5,
+      "events": 65256,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 205.5,
+      "events": 65427,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 214.7,
+      "events": 65597,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 224.8,
+      "events": 65768,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 234.8,
+      "events": 65943,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 244.8,
+      "events": 66113,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 254.0,
+      "events": 66284,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 264.0,
+      "events": 66455,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 274.1,
+      "events": 66629,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 283.3,
+      "events": 66802,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 293.3,
+      "events": 66973,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 303.3,
+      "events": 67143,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 312.6,
+      "events": 67318,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 322.6,
+      "events": 67489,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 332.6,
+      "events": 67659,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 341.9,
+      "events": 67830,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 351.9,
+      "events": 68006,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 361.9,
+      "events": 68176,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 371.1,
+      "events": 68350,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 381.2,
+      "events": 68524,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 391.2,
+      "events": 68698,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 401.2,
+      "events": 68869,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 410.4,
+      "events": 69040,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 420.5,
+      "events": 69214,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 430.5,
+      "events": 69385,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 439.7,
+      "events": 69556,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 449.7,
+      "events": 69726,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 459.7,
+      "events": 69901,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 469.0,
+      "events": 70072,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 479.0,
+      "events": 70242,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 489.0,
+      "events": 70415,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 498.2,
+      "events": 70590,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 508.2,
+      "events": 70761,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 518.2,
+      "events": 70931,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 528.2,
+      "events": 71102,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 537.5,
+      "events": 71277,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 547.6,
+      "events": 71447,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 557.6,
+      "events": 71618,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 566.8,
+      "events": 71789,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 576.8,
+      "events": 71963,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 586.8,
+      "events": 72134,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 596.0,
+      "events": 72305,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 606.1,
+      "events": 72475,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 616.1,
+      "events": 72657,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    },
+    {
+      "t": 625.3,
+      "events": 72828,
+      "dropped": 0,
+      "queue": 0,
+      "errors": 0,
+      "callback_errors": 0,
+      "heartbeat_age_s": null
+    }
+  ],
+  "vehicle_mode": "AUTO",
+  "vehicle_armed": false,
+  "vehicle_relative_alt_m": -4.598,
+  "processes": {
+    "ids": {
+      "pid": 18681,
+      "cpu_seconds": 6.72,
+      "cpu_percent_one_core_mean": 1.15,
+      "cpu_percent_one_core_max": 15.6,
+      "rss_mb_mean": 89.2,
+      "rss_mb_max": 89.8
+    },
+    "router": {
+      "pid": 18660,
+      "cpu_seconds": 0.56,
+      "cpu_percent_one_core_mean": 0.09,
+      "cpu_percent_one_core_max": 5.2,
+      "rss_mb_mean": 33.7,
+      "rss_mb_max": 33.7
+    },
+    "sitl_arducopter": {
+      "pid": 18656,
+      "cpu_seconds": 73.88,
+      "cpu_percent_one_core_mean": 12.92,
+      "cpu_percent_one_core_max": 98.59,
+      "rss_mb_mean": 8.8,
+      "rss_mb_max": 8.8
+    }
+  }
+}

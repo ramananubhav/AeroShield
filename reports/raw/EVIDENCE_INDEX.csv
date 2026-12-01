@@ -1,0 +1,28 @@
+claim,artifact,path,measurement,status
+Canonical benchmark integrity,benchmark file + SHA,runs/benchmark/v3/BENCH-V3-FULL.jsonl; reports/raw/benchmark_aggregates.json,SHA-256 009bb35afd3cc9f3f7f6c09292896f1f5a139145705f8c877e9c2cd17473b247 before and after,VERIFIED
+Benchmark detection results,benchmark records,reports/raw/BENCHMARK_SUMMARY.csv; reports/raw/benchmark_aggregates.json,TP 29 FP 0 FN 0 TN 14; 16 unique attack scenarios; 9 re-runs,VERIFIED (benchmark scope)
+All 14 rules detected in benchmark,per-rule table,reports/raw/BENCHMARK_PER_RULE.csv,each rule TP>=1 FN 0 FP 0,VERIFIED (benchmark scope)
+Benchmark FPR 0%,benign record,runs/benchmark/v3/BENCH-V3-FULL.jsonl (BENIGN-FP),0/14 rule-level negatives; 60 events 2.95 s,VERIFIED but NOT a production FPR
+Benchmark latency definitions,source code,src/benchmark/v3/latency.py,T3-T0 official; components separate,VERIFIED
+Benchmark per-record latency,latency table,reports/raw/LATENCY_SUMMARY.csv,median 0.3 ms (event time); R012 ~1.80 s; R013 ~8.30 s,VERIFIED (virtual clock)
+Engine processing latency,benchmark records,reports/raw/BENCHMARK_SUMMARY.csv,p95 0.16-0.65 ms per scenario; sustained p99 <= 1.05 ms,VERIFIED
+Synthetic throughput,sustained records,reports/raw/RESOURCE_SUMMARY.csv,1679 / 2332 / 115448 events/s; 0 dropped; runs <= 1.3 s,VERIFIED (short runs)
+Live ingestion of real MAVLink from ArduCopter SITL,hover baseline recording,reports/raw/live_evidence/baseline_hover_run_1790358806.csv,all telemetry types; 0 dropped; 0 errors; 252 s,VERIFIED (SITL)
+Clean live baseline,hover baseline recording,reports/raw/live_evidence/baseline_hover_run_1790358806.csv,0 alerts; risk 0.0 LOW over 252 s,VERIFIED (SITL)
+Live controlled R014 detection,R014 evidence,reports/raw/live_evidence/r014_evidence_run_1790358806.json,3.5 ms to IDS event; 3.7 ms to alert; 22.1 ms API-visible; risk 80.8,VERIFIED (SITL controlled)
+Live R014 recovery,R014 phase recording + evidence,reports/raw/live_evidence/r014_phase_run_1790358806.csv; reports/raw/live_evidence/r014_evidence_run_1790358806.json,risk LOW at 17.6 s; 0.0 at 22.6 s; no second alert on restore,VERIFIED (SITL controlled)
+Mission Planner interoperability,IDS forensic logs,runs/run_1790363950/events.jsonl; runs/run_1790366357/events.jsonl,accepted ARM/DO_SET_MODE/TAKEOFF/MISSION commands from MP visible as vehicle acks,VERIFIED (SITL)
+Distance monitored,distance table,reports/raw/DISTANCE_SUMMARY.csv,15515 m over 10220 s on fixed stack (11166 m + 3987 m + 360 m flights),VERIFIED (SITL; metric definition not official)
+Live alert composition,live alert table,reports/raw/LIVE_ALERTS.csv; reports/raw/LIVE_RUN_SUMMARY.csv,fixed stack: 1 R014 controlled; 22 test-induced; 11 R006 operator; 4 R003 genuine; 2 R009 suspected FP,VERIFIED (classification rules in tools/build_raw_evidence.py)
+Live false-positive rate,distance + alert tables,reports/raw/DISTANCE_SUMMARY.csv; reports/raw/LIVE_ALERTS.csv,R009 2 in 3.24 h (0.62/h; 0.13/km); 13 if operator R006 counted (4.0/h; 0.84/km),VERIFIED (SITL; small sample)
+Live resource usage,630 s live profile,reports/raw/resource_live_1790369834.json; reports/raw/RESOURCE_SUMMARY.csv,IDS 1.15% of one core mean (15.6% max); RSS <= 89.8 MB; 17.6 events/s; 0 dropped/queue/errors at 64 samples,VERIFIED (ground idle; fixed stream rates)
+Sustained throughput under paced load,stress test,reports/raw/stress_inmemory_1790370892.json; reports/raw/RESOURCE_SUMMARY.csv,1000 and 5000 events/s for 60 s; 100% processed; 0 dropped/errors; service consumer CPU 11.7% / 43.0%,VERIFIED (in-memory; this laptop)
+Evidence freeze,freeze manifest,reports/raw/evidence_freeze.json,finalized runs listed; active run excluded; benchmark SHA before/after,VERIFIED
+Finalized longest live run,final listener counters + metadata,reports/raw/live_evidence/ids_final_status_run_1790366357.json; runs/run_1790366357/metadata.json,75947 events; 0 dropped; 0 errors; clean shutdown,VERIFIED
+No flight-controller changes required,architecture / router,scripts/mavlink_router.py; ../portable/START_SITL.sh,passive MAVLink tap on SITL serial0 via router,VERIFIED (SITL)
+Live map updates without remount,browser probe,none stored (interactive Chrome probe during this session),marker ~55 m per 5 s; trail 20->48; 0 iframe reloads,OBSERVED (no stored artifact)
+Test suite,pytest (complete output of 4 commands),reports/raw/pytest_final_20260926.txt,43 / 30 / 23 passed; full suite 392 passed 5 skipped; benchmark SHA unchanged before/after,VERIFIED
+Live GPS spoofing / DoS / telemetry manipulation / command injection detection,none,none,none,NOT DEMONSTRATED LIVE
+Firmware image integrity,none,none,none,NOT IMPLEMENTED
+Secure (authenticated/encrypted) alerts,none,src/main.py (CORS *; no auth),none,NOT IMPLEMENTED
+Physical drone / onboard / PX4 / multi-drone validation,none,none,none,NOT VALIDATED

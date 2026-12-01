@@ -1,0 +1,149 @@
+{
+  "sha256": "009bb35afd3cc9f3f7f6c09292896f1f5a139145705f8c877e9c2cd17473b247",
+  "records_total": 30,
+  "records_by_type": {
+    "protocol": 1,
+    "detection": 25,
+    "benign": 1,
+    "sustained": 3
+  },
+  "unique_attack_scenarios": [
+    [
+      "ACT-A01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-B01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-C01",
+      "active-mavlink-loopback"
+    ],
+    [
+      "ACT-C01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-D01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-E01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-F01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-G01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-H01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-I01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-J01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-K01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-L01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-M01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-N01",
+      "deterministic-synthetic"
+    ],
+    [
+      "ACT-O01",
+      "deterministic-synthetic"
+    ]
+  ],
+  "unique_attack_scenario_count": 16,
+  "rerun_detection_records": 9,
+  "tp": 29,
+  "fp": 0,
+  "fn": 0,
+  "tn": 14,
+  "recall": 1.0,
+  "precision": 1.0,
+  "fpr": 0.0,
+  "accuracy": 1.0,
+  "benign_records": [
+    {
+      "scenario_id": "BENIGN-FP",
+      "events_processed": 60,
+      "stream_duration_s": 2.952,
+      "tn": 14,
+      "fp": 0,
+      "distance_m": 11.38636048794015
+    }
+  ],
+  "protocol": [
+    {
+      "benchmark_version": "3.0.0",
+      "run_id": "BENCH-V3-FULL",
+      "record_type": "protocol",
+      "timestamp": 1789250259.2254531,
+      "software_revision": "14a4178fea8947af",
+      "configuration_revision": "9f06e059866f9e76",
+      "source_types_supported": [
+        "active-mavlink-loopback",
+        "deterministic-synthetic",
+        "live-real-drone",
+        "recorded-real-drone",
+        "sitl"
+      ],
+      "source_types_used_in_this_run": [
+        "deterministic-synthetic",
+        "active-mavlink-loopback"
+      ],
+      "real_drone_validated": false,
+      "sitl_validated": false,
+      "note": "development/validation benchmark (Step 8 corpus); not an independent real-world generalization claim."
+    }
+  ],
+  "official_latency_ms_detection": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.325,
+    0.343,
+    0.356,
+    0.493,
+    1.144,
+    3.321,
+    49.212,
+    50.334,
+    149.009,
+    1800.976,
+    1801.287,
+    8299.713,
+    8300.692
+  ],
+  "sha256_after": "009bb35afd3cc9f3f7f6c09292896f1f5a139145705f8c877e9c2cd17473b247",
+  "generated_ist": "2026-09-26 02:58:19 IST"
+}

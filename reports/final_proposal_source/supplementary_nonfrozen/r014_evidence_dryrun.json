@@ -1,0 +1,245 @@
+{
+  "param": "FENCE_ENABLE",
+  "attacker": "sysid 66 via router uplink udp:127.0.0.1:14551",
+  "steps": [
+    {
+      "step": "pre-baseline",
+      "wall": 1790400779.9108906,
+      "risk": [
+        0.0,
+        "LOW"
+      ],
+      "total_alerts": 0
+    },
+    {
+      "ids_param_values": [
+        [
+          1790400779.9479947,
+          0.0
+        ]
+      ],
+      "baseline": 0.0,
+      "step": "baseline-observed",
+      "wall": 1790400782.929886,
+      "risk": [
+        0.0,
+        "LOW"
+      ],
+      "total_alerts": 0
+    },
+    {
+      "step": "baseline-stable",
+      "wall": 1790400787.9323704,
+      "risk": [
+        0.0,
+        "LOW"
+      ],
+      "total_alerts": 0
+    },
+    {
+      "tampered": 1.0,
+      "alert_id": "ALERT-0001",
+      "severity": "HIGH",
+      "description": "Critical parameter FENCE_ENABLE changed from 0.0 to 1.0",
+      "timing": {
+        "param_set_sent_wall": 1790400787.9350262,
+        "param_value_ids_event_ts": 1790400787.9479287,
+        "alert_created_wall": 1790400787.9481075,
+        "attack_to_alert_created_ms": 13.1,
+        "attack_to_api_visible_ms": 22.6,
+        "engine_detection_latency_ms": 0.0
+      },
+      "step": "tamper-detected",
+      "wall": 1790400787.9603944,
+      "risk": [
+        80.8,
+        "HIGH"
+      ],
+      "total_alerts": 1
+    },
+    {
+      "peak": 80.8,
+      "step": "risk-peak",
+      "wall": 1790400788.480425,
+      "risk": [
+        80.7,
+        "HIGH"
+      ],
+      "total_alerts": 1
+    },
+    {
+      "restored_to": 0.0,
+      "ids_param_values": [
+        [
+          1790400779.9479947,
+          0.0
+        ],
+        [
+          1790400787.9479287,
+          1.0
+        ],
+        [
+          1790400790.497761,
+          0.0
+        ]
+      ],
+      "r014_alerts_total": 1,
+      "step": "restored",
+      "wall": 1790400792.507805,
+      "risk": [
+        77.3,
+        "HIGH"
+      ],
+      "total_alerts": 1
+    },
+    {
+      "final": [
+        22.6,
+        0.0,
+        "LOW"
+      ],
+      "r014_alerts_total": 1,
+      "step": "normalised",
+      "wall": 1790400810.557774,
+      "risk": [
+        0.0,
+        "LOW"
+      ],
+      "total_alerts": 1
+    }
+  ],
+  "timing": {
+    "param_set_sent_wall": 1790400787.9350262,
+    "param_value_ids_event_ts": 1790400787.9479287,
+    "alert_created_wall": 1790400787.9481075,
+    "attack_to_alert_created_ms": 13.1,
+    "attack_to_api_visible_ms": 22.6,
+    "engine_detection_latency_ms": 0.0
+  },
+  "alert": {
+    "alert_id": "ALERT-0001",
+    "timestamp": 1790400787.9481075,
+    "drone_id": "UAV-01",
+    "flight_id": "FLIGHT-001",
+    "category": "INTEGRITY",
+    "severity": "HIGH",
+    "confidence": 0.95,
+    "detector": "mission",
+    "rule_id": "R014",
+    "flight_phase": "CRUISE",
+    "title": "INTEGRITY Anomaly Detected",
+    "description": "Critical parameter FENCE_ENABLE changed from 0.0 to 1.0",
+    "indicators": [
+      "Parameter: FENCE_ENABLE",
+      "Change: 0.0 -> 1.0"
+    ],
+    "evidence_ids": [],
+    "supporting_data": {
+      "risk_score": 80.75,
+      "risk_level": "HIGH",
+      "detection_count": 1,
+      "categories": [
+        "INTEGRITY"
+      ]
+    },
+    "detection_latency_ms": 0.0,
+    "recommended_action": "Check for unauthorized configuration changes"
+  },
+  "risk_series_after_attack_s": [
+    [
+      4.6,
+      77.3,
+      "HIGH"
+    ],
+    [
+      5.6,
+      75.6,
+      "HIGH"
+    ],
+    [
+      6.6,
+      73.5,
+      "HIGH"
+    ],
+    [
+      7.6,
+      71.0,
+      "HIGH"
+    ],
+    [
+      8.6,
+      68.3,
+      "HIGH"
+    ],
+    [
+      9.6,
+      65.2,
+      "HIGH"
+    ],
+    [
+      10.6,
+      61.8,
+      "HIGH"
+    ],
+    [
+      11.6,
+      58.1,
+      "ELEVATED"
+    ],
+    [
+      12.6,
+      54.0,
+      "ELEVATED"
+    ],
+    [
+      13.6,
+      49.6,
+      "ELEVATED"
+    ],
+    [
+      14.6,
+      44.8,
+      "ELEVATED"
+    ],
+    [
+      15.6,
+      39.8,
+      "ELEVATED"
+    ],
+    [
+      16.6,
+      34.3,
+      "ELEVATED"
+    ],
+    [
+      17.6,
+      28.5,
+      "LOW"
+    ],
+    [
+      18.6,
+      22.4,
+      "LOW"
+    ],
+    [
+      19.6,
+      16.0,
+      "LOW"
+    ],
+    [
+      20.6,
+      7.5,
+      "LOW"
+    ],
+    [
+      21.6,
+      0.4,
+      "LOW"
+    ],
+    [
+      22.6,
+      0.0,
+      "LOW"
+    ]
+  ]
+}

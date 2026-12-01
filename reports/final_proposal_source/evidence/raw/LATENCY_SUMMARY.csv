@@ -1,0 +1,27 @@
+layer,id,source_type,rules,official_detection_latency_ms,receive_to_alert_ms,attack_to_threshold_ms,engine_processing_latency_ms,processing_p95_ms,api_visible_ms,evidence
+"benchmark (event-time, virtual-paced clock)",ACT-A01#1,deterministic-synthetic,R001,0.0,0.0,0.0,1.873,0.302,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-B01#1,deterministic-synthetic,R009,49.212,0.0,49.212,2.745,0.4,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-C01#1,deterministic-synthetic,R006,0.0,0.0,0.0,1.771,0.195,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-D01#1,deterministic-synthetic,R004,0.0,0.0,0.0,1.984,0.263,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-E01#1,deterministic-synthetic,R007,0.493,0.0,0.493,1.688,0.246,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-F01#1,deterministic-synthetic,R008,0.0,0.0,0.0,1.39,0.648,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-G01#1,deterministic-synthetic,R012,1800.976,0.359,1800.976,1.449,0.378,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-H01#1,deterministic-synthetic,R013,8299.713,8299.713,8299.713,2.099,0.3,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-I01#1,deterministic-synthetic,R001 R009 R013,3.321,0.513,2.808,3.374,0.25,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-J01#1,deterministic-synthetic,R002,0.0,0.0,0.0,1.659,0.25,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-K01#1,deterministic-synthetic,R003,0.356,0.0,0.356,2.02,0.268,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-L01#1,deterministic-synthetic,R005,149.009,149.009,149.009,1.212,0.163,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-M01#1,deterministic-synthetic,R010,1.144,0.523,1.144,1.407,0.245,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-N01#1,deterministic-synthetic,R011,0.325,0.0,0.325,1.097,0.284,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-O01#1,deterministic-synthetic,R014,0.0,0.0,0.0,1.439,0.202,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-C01#1,active-mavlink-loopback,R006,0.343,0.0,0.343,1.301,0.187,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-A01#2,deterministic-synthetic,R001,0.0,0.0,0.0,1.596,0.245,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-B01#2,deterministic-synthetic,R009,50.334,0.0,50.334,1.44,0.244,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-C01#2,deterministic-synthetic,R006,0.0,0.0,0.0,1.891,0.231,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-D01#2,deterministic-synthetic,R004,0.0,0.0,0.0,1.739,0.228,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-E01#2,deterministic-synthetic,R007,0.0,0.0,0.0,1.543,0.249,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-F01#2,deterministic-synthetic,R008,0.0,0.0,0.0,1.51,0.217,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-G01#2,deterministic-synthetic,R012,1801.287,0.0,1801.287,1.985,0.505,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-H01#2,deterministic-synthetic,R013,8300.692,8300.692,8300.692,1.146,0.272,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+"benchmark (event-time, virtual-paced clock)",ACT-I01#2,deterministic-synthetic,R001 R009 R013,0.0,0.0,0.0,2.515,0.247,,runs/benchmark/v3/BENCH-V3-FULL.jsonl
+live SITL wall clock,LIVE-R014 (run_1790358806),sitl,R014,3.7,0.242,,,,22.1,reports/raw/live_evidence/r014_evidence_run_1790358806.json

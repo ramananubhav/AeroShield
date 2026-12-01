@@ -1,0 +1,37 @@
+{
+  "host": "i5-12450H WSL2 Ubuntu 22.04",
+  "measured_at_epoch": 1790369050.6816225,
+  "duration_s": 120.8,
+  "ids_events_delta": 2128,
+  "ids_dropped_end": 0,
+  "ids_queue_size_end": 0,
+  "ids_errors_end": 0,
+  "vehicle_mode": "AUTO",
+  "vehicle_armed": false,
+  "processes": {
+    "ids": {
+      "pid": 18681,
+      "cpu_seconds": 1.01,
+      "cpu_percent_one_core_mean": 0.95,
+      "cpu_percent_one_core_max": 7.6,
+      "rss_mb_mean": 87.0,
+      "rss_mb_max": 87.1
+    },
+    "router": {
+      "pid": 18660,
+      "cpu_seconds": 0.11,
+      "cpu_percent_one_core_mean": 0.09,
+      "cpu_percent_one_core_max": 1.0,
+      "rss_mb_mean": 33.7,
+      "rss_mb_max": 33.7
+    },
+    "sitl_arducopter": {
+      "pid": 18656,
+      "cpu_seconds": 13.35,
+      "cpu_percent_one_core_mean": 12.68,
+      "cpu_percent_one_core_max": 76.03,
+      "rss_mb_mean": 8.8,
+      "rss_mb_max": 8.8
+    }
+  }
+}

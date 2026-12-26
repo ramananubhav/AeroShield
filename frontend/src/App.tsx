@@ -1,0 +1,910 @@
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  Crosshair,
+  ExternalLink,
+  Monitor,
+  Network,
+  Pause,
+  Play,
+  Radio,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Server,
+  Shield,
+  Terminal,
+  TrendingUp,
+  type LucideIcon,
+} from "lucide-react";
+import { ActiveIncidentsView } from "./components/ActiveIncidentsView";
+import { ArkimeHuntingView } from "./components/ArkimeHuntingView";
+import { LiveDvdSitesView } from "./components/LiveDvdSitesView";
+import { ReplayBenchmarkView } from "./components/ReplayBenchmarkView";
+import { RulesMissionView } from "./components/RulesMissionView";
+import { SiemOverviewView } from "./components/SiemOverviewView";
+import { useRealtimeIds } from "./hooks/useRealtimeIds";
+
+const MavproxyPlotterView = lazy(() =>
+  import("./components/MavproxyPlotterView").then((m) => ({ default: m.MavproxyPlotterView }))
+);
+
+type TabId =
+  | "overview"
+  | "discover"
+  | "mavproxy"
+  | "incidents"
+  | "sources"
+  | "rules_mission"
+  | "replay_bench"
+  | "attacks"
+  | "dvd_live"
+  | "ports";
+
+interface NavItem {
+  id: TabId;
+  label: string;
+  icon: LucideIcon;
+  badge?: string | number;
+}
+
+const TAB_TITLES: Record<TabId, string> = {
+  overview: "Security Overview",
+  mavproxy: "Flight Sensor Plots",
+  dvd_live: "Drone Simulator (8000)",
+  discover: "Live Traffic Search",
+  incidents: "Active Incidents",
+  sources: "Network Sources",
+  rules_mission: "Rules & Mission Plan",
+  replay_bench: "Replay & Benchmark",
+  attacks: "Attack Simulator",
+  ports: "Services & Controls",
+};
+
+export default function App() {
+  const { data, mode, paused, setPaused, error, history, lastFrameAt, refreshNow } = useRealtimeIds();
+  const [activeTab, setActiveTab] = useState<TabId>("overview");
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 1024 : false
+  );
+  const [actionsMenuOpen, setActionsMenuOpen] = useState<boolean>(false);
+  const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Tab sub-pan states so dense panels spread cleanly across dedicated canvases
+  const [sourceFilterMode, setSourceFilterMode] = useState<"all" | "flagged">("all");
+  const [attackFilterMode, setAttackFilterMode] = useState<"all" | "detected" | "ready">("all");
+  const [portsPane, setPortsPane] = useState<"services" | "controls">("services");
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth < 1024) {
+        setRailCollapsed(true);
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+        setActionsMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [severityFilter, setSeverityFilter] = useState<string>("ALL");
+  const [busyAction, setBusyAction] = useState<string>("");
+  const [banner, setBanner] = useState<string | null>(null);
+
+  const summary = data?.summary ?? null;
+  const telemetry = data?.telemetry ?? null;
+  const events = data?.events ?? [];
+  const alerts = useMemo(() => (data?.alerts ?? []).slice().reverse(), [data?.alerts]);
+  const incidents = data?.incidents ?? [];
+  const sources = data?.sources ?? [];
+  const attacks = data?.attacks ?? [];
+  const dvdPorts = data?.dvd_ports?.ports ?? [];
+
+  // Show only port 8000 for HTTP web UI in service listing
+  const displayPorts = useMemo(
+    () => dvdPorts.filter((p) => p.proto !== "HTTP" || p.port === 8000),
+    [dvdPorts]
+  );
+
+  const attackerIps = useMemo(() => sources.filter((s) => s.alert_count > 0), [sources]);
+  const detectedCount = useMemo(() => attacks.filter((a) => a.detected).length, [attacks]);
+  const onlinePortsCount = useMemo(() => displayPorts.filter((p) => p.reachable).length, [displayPorts]);
+  const openIncidentsCount = summary?.incident_status?.OPEN ?? 0;
+
+  const visibleSources = useMemo(
+    () => (sourceFilterMode === "flagged" ? attackerIps : sources),
+    [sourceFilterMode, attackerIps, sources]
+  );
+
+  const visibleAttacks = useMemo(() => {
+    if (attackFilterMode === "detected") return attacks.filter((a) => a.detected);
+    if (attackFilterMode === "ready") return attacks.filter((a) => !a.detected);
+    return attacks;
+  }, [attackFilterMode, attacks]);
+
+  const navGroups: { title: string; items: NavItem[] }[] = [
+    {
+      title: "MONITOR",
+      items: [
+        { id: "overview", label: "Security Overview", icon: Activity },
+        { id: "mavproxy", label: "Flight Sensor Plots", icon: TrendingUp },
+        { id: "dvd_live", label: "Drone Simulator (8000)", icon: Monitor },
+      ],
+    },
+    {
+      title: "INVESTIGATE",
+      items: [
+        { id: "discover", label: "Live Traffic Search", icon: Search, badge: alerts.length + events.length },
+        { id: "incidents", label: "Active Incidents", icon: AlertTriangle, badge: openIncidentsCount || undefined },
+        { id: "sources", label: "Network Sources", icon: Network, badge: attackerIps.length || undefined },
+      ],
+    },
+    {
+      title: "TEST & SYSTEM",
+      items: [
+        { id: "rules_mission", label: "Rules & Mission Plan", icon: Compass, badge: `${(data?.rules || []).filter((r) => r.active).length}/14` },
+        { id: "replay_bench", label: "Replay & Benchmark", icon: BarChart3 },
+        { id: "attacks", label: "Attack Simulator", icon: Crosshair, badge: `${detectedCount}/${attacks.length || 14}` },
+        { id: "ports", label: "Services & Controls", icon: Server, badge: `${onlinePortsCount}/${displayPorts.length || 11}` },
+      ],
+    },
+  ];
+
+  const postAction = async (label: string, url: string, body?: unknown) => {
+    setBusyAction(label);
+    try {
+      const opts: RequestInit = { method: "POST" };
+      if (body !== undefined) {
+        opts.headers = { "Content-Type": "application/json" };
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(url, opts);
+      const rawText = await res.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        json = { detail: rawText.slice(0, 180) };
+      }
+      if (!res.ok || json.status === "error") {
+        const errMsg = String(json.detail || json.message || `HTTP ${res.status}`);
+        setBanner(`${label} error: ${errMsg}`);
+      } else if (typeof json.message === "string" && json.message) {
+        setBanner(`${label}: ${json.message}`);
+      } else if (json.attack_id) {
+        const alertsHit = Number(json.alerts_triggered || 0);
+        const ips = Array.isArray(json.detected_source_ips) ? json.detected_source_ips.join(", ") : "";
+        setBanner(
+          `${label}: ${json.name || json.attack_id} — ${alertsHit} alert${alertsHit === 1 ? "" : "s"}${
+            ips ? ` from ${ips}` : ""
+          }`
+        );
+      } else {
+        setBanner(`${label}: ${String(json.status || "Done")}`);
+      }
+      await refreshNow();
+    } catch (err) {
+      setBanner(`${label} could not finish: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const filteredIncidents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return incidents.filter((inc) => {
+      if (statusFilter !== "ALL" && inc.status !== statusFilter) return false;
+      if (severityFilter !== "ALL" && inc.highest_severity !== severityFilter) return false;
+      if (q) {
+        const hay = `${inc.incident_id} ${inc.rule_id} ${inc.rule_name} ${inc.tactic} ${inc.source_ips.join(" ")}`.toLowerCase();
+        if (!hay.includes(q.replace(/^(ip|rule|severity):/, ""))) return false;
+      }
+      return true;
+    });
+  }, [incidents, statusFilter, severityFilter, searchQuery]);
+
+  const applySearchAndOpenDiscover = (q: string) => {
+    setSearchQuery(q);
+    setActiveTab("discover");
+  };
+
+  const fmtTime = (ts?: number | null) => {
+    if (!ts) return "—";
+    try {
+      return new Date(ts * 1000).toLocaleTimeString();
+    } catch {
+      return String(ts);
+    }
+  };
+
+  return (
+    <div className="flex h-screen w-full overflow-hidden bg-[#060b16] text-slate-100">
+      {/* Left Navigation Rail */}
+      <aside
+        className={`flex h-full shrink-0 flex-col border-r border-slate-800/75 bg-[#080f1e] transition-all duration-200 ${
+          railCollapsed ? "w-14" : "w-60"
+        }`}
+      >
+        <div className="flex h-16 items-center justify-between border-b border-slate-800/75 px-3.5">
+          <div className="flex items-center gap-3 overflow-hidden">
+            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-sky-400 to-cyan-300 text-slate-950 shadow-sm">
+              <Shield size={17} strokeWidth={2.5} />
+            </div>
+            {!railCollapsed && (
+              <div className="truncate">
+                <div className="text-xs font-bold tracking-wider text-white">AERO-SHIELD</div>
+                <div className="text-[11px] font-medium text-sky-400">Drone Security Console</div>
+              </div>
+            )}
+          </div>
+          <button
+            onClick={() => setRailCollapsed((c) => !c)}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            title={railCollapsed ? "Expand menu" : "Collapse menu"}
+          >
+            {railCollapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+          </button>
+        </div>
+
+        <nav className="flex-1 space-y-6 overflow-y-auto px-2.5 py-5">
+          {navGroups.map((grp) => (
+            <div key={grp.title}>
+              {!railCollapsed && (
+                <div className="mb-2 px-3 text-[10px] font-semibold tracking-widest text-slate-500">{grp.title}</div>
+              )}
+              <div className="space-y-1">
+                {grp.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => setActiveTab(item.id)}
+                      title={item.label}
+                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                        active
+                          ? "bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/35"
+                          : "text-slate-400 hover:bg-slate-800/50 hover:text-slate-200"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 truncate">
+                        <Icon size={16} className="shrink-0" />
+                        {!railCollapsed && <span className="truncate">{item.label}</span>}
+                      </span>
+                      {!railCollapsed && item.badge !== undefined && (
+                        <span className="rounded-md bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        {!railCollapsed && (
+          <div className="m-3 space-y-2 rounded-xl border border-slate-800/75 bg-[#060b16] p-3 text-[11px]">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">Connection</span>
+              <span className={mode === "WS_LIVE" ? "font-semibold text-emerald-400" : "font-semibold text-amber-300"}>
+                {mode === "WS_LIVE" ? "● Live" : mode === "PAUSED" ? "Paused" : "Updating"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">Flight Mode</span>
+              <span className="font-mono text-sky-300">
+                {telemetry?.flight_mode || "Waiting"} · {telemetry?.armed ? "Armed" : "Safe"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">Sensor Stream</span>
+              <span className="font-mono text-slate-200">{data?.mavproxy?.status?.message_rate_hz ?? 0} Hz</span>
+            </div>
+          </div>
+        )}
+      </aside>
+
+      {/* Main Workspace */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
+        <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-800/75 bg-[#080f1e]/95 px-4 backdrop-blur sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-4">
+            <h1 className="hidden shrink-0 text-sm font-semibold tracking-tight text-white md:block">
+              {TAB_TITLES[activeTab]}
+            </h1>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setActiveTab("discover");
+              }}
+              className="flex min-w-[160px] max-w-xl flex-1 items-center gap-2.5 rounded-full border border-slate-800 bg-[#060b16] px-4 py-1.5 transition focus-within:border-sky-400"
+            >
+              <Search size={14} className="shrink-0 text-slate-400" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search alerts or Arkime query (e.g. ip.src == 10.13.0.4)"
+                className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="text-[11px] text-slate-400 hover:text-slate-200"
+                >
+                  Clear
+                </button>
+              )}
+            </form>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2.5">
+            <button
+              onClick={() => setPaused((p) => !p)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                paused
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                  : "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+              }`}
+            >
+              {paused ? <Play size={12} /> : <Pause size={12} />}
+              {paused ? "Paused" : "Live"}
+            </button>
+
+            {/* Consolidated Actions Popover Menu to keep Header Uncrowded */}
+            <div ref={actionsMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setActionsMenuOpen((o) => !o)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-[#0d1526] px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400"
+              >
+                Lab Controls <ChevronDown size={13} />
+              </button>
+              {actionsMenuOpen && (
+                <div className="absolute right-0 mt-2 w-60 space-y-1 rounded-xl border border-slate-700/80 bg-[#0d1526] p-2 shadow-2xl">
+                  <div className="px-2.5 py-1 text-[10px] font-medium text-slate-400">
+                    Updated {lastFrameAt ? new Date(lastFrameAt).toLocaleTimeString() : "—"}
+                  </div>
+                  <button
+                    disabled={!!busyAction}
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      void postAction("Connect Drone Feed", "/api/ids/dvd/wire");
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-200 hover:bg-slate-800/70 disabled:opacity-50"
+                  >
+                    <Radio size={13} className="text-sky-400" /> Connect Drone Feed
+                  </button>
+                  <button
+                    disabled={!!busyAction}
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      void postAction("Launch QGroundControl", "/api/ids/dvd/qgc");
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-200 hover:bg-slate-800/70 disabled:opacity-50"
+                  >
+                    <ExternalLink size={13} className="text-emerald-400" /> Launch QGroundControl
+                  </button>
+                  <button
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      void refreshNow();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-200 hover:bg-slate-800/70"
+                  >
+                    <RefreshCw size={13} className="text-slate-400" /> Refresh Data
+                  </button>
+                  <button
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      setActiveTab("dvd_live");
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-200 hover:bg-slate-800/70"
+                  >
+                    <Monitor size={13} className="text-sky-400" /> Open Simulator (8000)
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              disabled={!!busyAction}
+              onClick={() => void postAction("Test All 14 Attacks", "/api/ids/dvd/attack/run-all")}
+              className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-rose-500 disabled:opacity-50"
+            >
+              <Play size={12} /> {busyAction === "Test All 14 Attacks" ? "Running..." : "Run All Tests"}
+            </button>
+          </div>
+        </header>
+
+        <main
+          className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden ${
+            activeTab === "dvd_live" ? "p-2 sm:p-3" : "space-y-4 p-4 sm:p-5"
+          }`}
+        >
+          {(banner || error) && (
+            <div
+              className={`flex items-center justify-between rounded-xl border px-4 py-2.5 text-xs ${
+                error
+                  ? "border-rose-500/40 bg-rose-950/30 text-rose-200"
+                  : "border-sky-500/35 bg-sky-950/30 text-sky-200"
+              }`}
+            >
+              <span className="truncate font-mono">{error || banner}</span>
+              <button onClick={() => setBanner(null)} className="ml-4 rounded-lg border border-slate-600 px-2.5 py-0.5 text-[11px]">
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {activeTab === "overview" && (
+            <SiemOverviewView
+              summary={summary}
+              status={data?.status}
+              mission={data?.mission}
+              telemetry={telemetry}
+              events={events}
+              alerts={alerts}
+              incidents={incidents}
+              sources={sources}
+              attacks={attacks}
+              history={history}
+              onAcknowledge={(id) => void postAction(`Acknowledged alert`, `/api/ids/acknowledge/${id}`)}
+              onFilterQuery={applySearchAndOpenDiscover}
+              onNavigate={(tab) => setActiveTab(tab)}
+            />
+          )}
+
+          {activeTab === "rules_mission" && (
+            <RulesMissionView rules={data?.rules || []} mission={data?.mission} />
+          )}
+
+          {activeTab === "replay_bench" && <ReplayBenchmarkView />}
+
+          {activeTab === "discover" && (
+            <ArkimeHuntingView
+              alerts={alerts}
+              events={events}
+              query={searchQuery}
+              onQueryChange={setSearchQuery}
+            />
+          )}
+
+          {activeTab === "mavproxy" && (
+            <Suspense fallback={<div className="soc-surface p-6 text-xs text-slate-400">Loading flight sensor plots...</div>}>
+              <MavproxyPlotterView
+                mavproxy={data?.mavproxy}
+                alerts={alerts}
+                onAction={postAction}
+                busyAction={busyAction}
+              />
+            </Suspense>
+          )}
+
+          {/* Keep Port 8000 simulator pre-mounted so switching tabs is instantaneous with zero reload delay */}
+          <div className={activeTab === "dvd_live" ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}>
+            <LiveDvdSitesView />
+          </div>
+
+          {activeTab === "incidents" && (
+            <ActiveIncidentsView
+              incidents={filteredIncidents}
+              statusFilter={statusFilter}
+              severityFilter={severityFilter}
+              onStatusFilterChange={setStatusFilter}
+              onSeverityFilterChange={setSeverityFilter}
+              onSearchIp={applySearchAndOpenDiscover}
+              onAction={postAction}
+              busyAction={busyAction}
+            />
+          )}
+
+          {activeTab === "sources" && (
+            <div className="soc-surface p-6">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-white">Network Sources &amp; Sender IPs</h2>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Every device and container sending packets into AeroShield. Click any IP address to inspect its traffic.
+                  </p>
+                </div>
+                <div className="soc-pill-tabs">
+                  <button
+                    onClick={() => setSourceFilterMode("all")}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                      sourceFilterMode === "all" ? "bg-sky-500 text-slate-950" : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    All Devices ({sources.length})
+                  </button>
+                  <button
+                    onClick={() => setSourceFilterMode("flagged")}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                      sourceFilterMode === "flagged" ? "bg-rose-500 text-white" : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Flagged Only ({attackerIps.length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-800/80">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#080f1e] text-[11px] font-semibold text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">IP Address</th>
+                      <th className="px-4 py-3">Device Name</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Ports Used</th>
+                      <th className="px-4 py-3">Packets</th>
+                      <th className="px-4 py-3">Alerts</th>
+                      <th className="px-4 py-3">Rules Triggered</th>
+                      <th className="px-4 py-3">Last Seen</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70 font-mono">
+                    {visibleSources.map((src) => (
+                      <tr key={src.ip} className="hover:bg-slate-800/40">
+                        <td className="px-4 py-3.5">
+                          <button
+                            onClick={() => applySearchAndOpenDiscover(`ip:${src.ip}`)}
+                            className={`rounded-lg border px-2.5 py-1 ${
+                              src.is_attacker
+                                ? "border-rose-500/35 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20"
+                                : "border-slate-700 bg-slate-900 text-sky-300 hover:border-sky-400"
+                            }`}
+                          >
+                            {src.ip}
+                          </button>
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-200">{src.host}</td>
+                        <td className="px-4 py-3.5 font-sans">
+                          {src.is_attacker ? (
+                            <span className="rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-rose-300">
+                              Flagged Source
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                              Normal Traffic
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-400">{src.ports.join(", ") || "—"}</td>
+                        <td className="px-4 py-3.5 text-slate-200">{src.packet_count}</td>
+                        <td className="px-4 py-3.5 text-rose-300">{src.alert_count}</td>
+                        <td className="px-4 py-3.5">
+                          <div className="flex flex-wrap gap-1.5">
+                            {src.rules_triggered.map((r) => (
+                              <span key={r} className="rounded-lg border border-orange-500/35 bg-orange-500/10 px-2 py-0.5 text-[10px] text-orange-200">
+                                {r}
+                              </span>
+                            ))}
+                            {src.rules_triggered.length === 0 && "—"}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-400">{fmtTime(src.last_seen)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "attacks" && (
+            <div className="soc-surface p-6">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    Attack Simulator — Test All 14 Security Rules
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Launch attack scenarios against the live drone; effects appear immediately on Port 8000 while AeroShield captures the sender IP.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    onClick={() => setActiveTab("dvd_live")}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/20"
+                  >
+                    <Terminal size={14} /> Watch on Port 8000
+                  </button>
+                  <button
+                    disabled={!!busyAction}
+                    onClick={() => void postAction("Restore Healthy Drone State", "/api/ids/dvd/stage/reset-faults")}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50"
+                  >
+                    <RotateCcw size={14} /> Restore Drone State
+                  </button>
+                  <button
+                    disabled={!!busyAction}
+                    onClick={() => void postAction("Test All 14 Attacks", "/api/ids/dvd/attack/run-all")}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                  >
+                    <Play size={14} />{" "}
+                    {busyAction === "Test All 14 Attacks" ? "Running All Tests..." : `Run All 14 (${detectedCount}/14 Caught)`}
+                  </button>
+                </div>
+              </div>
+
+              <div className="mb-5">
+                <div className="soc-pill-tabs">
+                  <button
+                    onClick={() => setAttackFilterMode("all")}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                      attackFilterMode === "all" ? "bg-sky-500 text-slate-950" : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    All Scenarios ({attacks.length || 14})
+                  </button>
+                  <button
+                    onClick={() => setAttackFilterMode("detected")}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                      attackFilterMode === "detected" ? "bg-emerald-500 text-slate-950" : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Caught ({detectedCount})
+                  </button>
+                  <button
+                    onClick={() => setAttackFilterMode("ready")}
+                    className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                      attackFilterMode === "ready" ? "bg-sky-500 text-slate-950" : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Ready ({Math.max(0, (attacks.length || 14) - detectedCount)})
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-800/80">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#080f1e] text-[11px] font-semibold text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">Rule</th>
+                      <th className="px-4 py-3">Scenario</th>
+                      <th className="px-4 py-3">Attacker Origin</th>
+                      <th className="px-4 py-3">Result</th>
+                      <th className="px-4 py-3">Caught Source IPs</th>
+                      <th className="px-4 py-3">Alerts</th>
+                      <th className="px-4 py-3 text-right">Run</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {visibleAttacks.map((atk) => (
+                      <tr key={atk.id} className="hover:bg-slate-800/40">
+                        <td className="px-4 py-3.5 font-mono font-bold text-white">{atk.rule_id}</td>
+                        <td className="px-4 py-3.5">
+                          <div className="font-semibold text-slate-100">{atk.name}</div>
+                          <div className="mt-0.5 text-[11px] text-slate-400">
+                            {atk.tactic} · {atk.target}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 font-mono text-slate-300">{atk.origin}</td>
+                        <td className="px-4 py-3.5">
+                          {atk.detected ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                              <CheckCircle2 size={12} /> Caught
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-sky-500/35 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                              Ready
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 font-mono">
+                          <div className="flex flex-wrap gap-1.5">
+                            {atk.detected_source_ips.map((ip) => (
+                              <button
+                                key={ip}
+                                onClick={() => applySearchAndOpenDiscover(`ip:${ip} rule:${atk.rule_id}`)}
+                                className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-rose-200 hover:bg-rose-500/20"
+                              >
+                                {ip}
+                              </button>
+                            ))}
+                            {atk.detected_source_ips.length === 0 && <span className="text-slate-500">—</span>}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 font-mono text-slate-200">{atk.alert_count}</td>
+                        <td className="px-4 py-3.5 text-right">
+                          <button
+                            disabled={!!busyAction}
+                            onClick={() => void postAction(`Test ${atk.rule_id}`, `/api/ids/dvd/attack/${atk.id}`)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                          >
+                            <Play size={12} /> Run
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "ports" && (
+            <div className="space-y-6">
+              <div className="soc-surface flex flex-wrap items-center justify-between gap-3 p-5">
+                <div className="soc-pill-tabs">
+                  <button
+                    onClick={() => setPortsPane("services")}
+                    className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                      portsPane === "services" ? "bg-sky-500 text-slate-950" : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Live Services &amp; Ports ({onlinePortsCount}/{displayPorts.length || 11})
+                  </button>
+                  <button
+                    onClick={() => setPortsPane("controls")}
+                    className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                      portsPane === "controls" ? "bg-sky-500 text-slate-950" : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    Simulator Flight Controls
+                  </button>
+                </div>
+                <span className="font-mono text-xs text-slate-400">
+                  Port 8000 Arena · MAVLink UDP 14550/14552
+                </span>
+              </div>
+
+              {portsPane === "services" ? (
+                <div className="soc-surface p-6">
+                  <h2 className="mb-1 text-base font-semibold text-white">Connected Services &amp; Ports</h2>
+                  <p className="mb-5 text-xs text-slate-400">
+                    Port 8000 hosts the interactive simulator console; telemetry links feed AeroShield directly.
+                  </p>
+                  <div className="overflow-x-auto rounded-xl border border-slate-800/80">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#080f1e] text-[11px] font-semibold text-slate-400">
+                        <tr>
+                          <th className="px-4 py-3">Port</th>
+                          <th className="px-4 py-3">Service</th>
+                          <th className="px-4 py-3">Type</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {displayPorts.map((p) => (
+                          <tr key={p.id} className="hover:bg-slate-800/40">
+                            <td className="px-4 py-3.5 font-mono text-sky-300">:{p.port}</td>
+                            <td className="px-4 py-3.5">
+                              <div className="font-semibold text-white">{p.service}</div>
+                              <div className="mt-0.5 text-[11px] text-slate-400">{p.role}</div>
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-slate-300">{p.proto}</td>
+                            <td className="px-4 py-3.5">
+                              <span
+                                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                                  p.reachable
+                                    ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                                    : "border-rose-500/45 bg-rose-500/15 text-rose-300"
+                                }`}
+                              >
+                                {p.reachable ? "Online" : "Offline"}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 text-right">
+                              {p.port === 8000 ? (
+                                <button
+                                  onClick={() => setActiveTab("dvd_live")}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/20"
+                                >
+                                  <Monitor size={12} /> Open Console
+                                </button>
+                              ) : p.mavlink_conn ? (
+                                <button
+                                  disabled={!!busyAction}
+                                  onClick={() =>
+                                    void postAction(`Switch feed to ${p.mavlink_conn}`, "/api/ids/switch_source", {
+                                      connection_string: p.mavlink_conn,
+                                      drone_id: "UAV-01",
+                                    })
+                                  }
+                                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400 disabled:opacity-50"
+                                >
+                                  Switch Feed
+                                </button>
+                              ) : (
+                                <span className="font-mono text-slate-400">{p.target}</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <div className="soc-surface p-6">
+                  <h2 className="mb-1 text-base font-semibold text-white">Simulator Flight Controls</h2>
+                  <p className="mb-5 text-xs text-slate-400">
+                    Run flight stages or manage the live companion feed without leaving the console.
+                  </p>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <button
+                      disabled={!!busyAction}
+                      onClick={() => void postAction("Takeoff (Stage 1)", "/api/ids/dvd/stage/stage1")}
+                      className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
+                    >
+                      <div className="text-xs font-semibold text-white">Stage 1 · Armed Takeoff</div>
+                      <div className="mt-1 text-[11px] text-slate-400">Arm rotors and ascend to initial hover altitude</div>
+                    </button>
+                    <button
+                      disabled={!!busyAction}
+                      onClick={() => void postAction("Autonomous Flight (Stage 2)", "/api/ids/dvd/stage/stage2")}
+                      className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
+                    >
+                      <div className="text-xs font-semibold text-white">Stage 2 · Autonomous Mission</div>
+                      <div className="mt-1 text-[11px] text-slate-400">Engage GUIDED/AUTO waypoint route execution</div>
+                    </button>
+                    <button
+                      disabled={!!busyAction}
+                      onClick={() => void postAction("In-Flight Mode (Stage 3)", "/api/ids/dvd/stage/stage3")}
+                      className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
+                    >
+                      <div className="text-xs font-semibold text-white">Stage 3 · In-Flight Mode</div>
+                      <div className="mt-1 text-[11px] text-slate-400">Cruise telemetry mode for protocol tests</div>
+                    </button>
+                    <button
+                      disabled={!!busyAction}
+                      onClick={() => void postAction("Return & Land (Stage 4)", "/api/ids/dvd/stage/stage4")}
+                      className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
+                    >
+                      <div className="text-xs font-semibold text-white">Stage 4 · Landing / Return</div>
+                      <div className="mt-1 text-[11px] text-slate-400">Command RTL return-to-launch and touch down</div>
+                    </button>
+                    <button
+                      disabled={!!busyAction}
+                      onClick={() => void postAction("Connect Drone Feed", "/api/ids/dvd/wire")}
+                      className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-4 text-left transition hover:bg-sky-500/20"
+                    >
+                      <div className="text-xs font-semibold text-sky-200">Connect Drone Feed</div>
+                      <div className="mt-1 text-[11px] text-sky-300/80">Bind UDP telemetry tap to simulator stream</div>
+                    </button>
+                    <button
+                      disabled={!!busyAction}
+                      onClick={() => void postAction("Launch QGroundControl", "/api/ids/dvd/qgc")}
+                      className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-left transition hover:bg-emerald-500/20"
+                    >
+                      <div className="text-xs font-semibold text-emerald-200">Launch QGroundControl</div>
+                      <div className="mt-1 text-[11px] text-emerald-300/80">Open ground station container session</div>
+                    </button>
+                    <button
+                      disabled={!!busyAction}
+                      onClick={() => void postAction("Reset Simulator", "/api/ids/dvd/stage/reset")}
+                      className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-center text-xs font-semibold text-rose-200 hover:bg-rose-500/20 sm:col-span-2 lg:col-span-3"
+                    >
+                      Reset Simulator
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

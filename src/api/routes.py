@@ -3,7 +3,8 @@
 # DESCRIPTION: REST API routes
 # ============================================
 
-from fastapi import APIRouter, HTTPException
+import asyncio
+from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from typing import List, Optional
 from pydantic import BaseModel, ValidationError
 
@@ -15,6 +16,7 @@ router = APIRouter()
 class StartRequest(BaseModel):
     connection_string: str
     drone_id: str = "UAV-01"
+    restart: bool = False
 
 
 class StopRequest(BaseModel):
@@ -24,6 +26,12 @@ class StopRequest(BaseModel):
 class SimulateRequest(BaseModel):
     scenario: str
     drone_id: str = "UAV-01"
+
+
+class TriageRequest(BaseModel):
+    status: str
+    analyst: str = "soc-analyst"
+    note: str = ""
 
 
 # Global state (would be a proper service in production)
@@ -42,8 +50,18 @@ async def start_monitoring(request: StartRequest):
     if not ids_service:
         raise HTTPException(status_code=503, detail="IDS service not initialized")
     
-    result = ids_service.start_monitoring(request.connection_string, request.drone_id)
+    result = ids_service.start_monitoring(request.connection_string, request.drone_id, restart=request.restart)
     return {"status": "started", "drone_id": request.drone_id, **result}
+
+
+@router.post("/api/ids/switch_source")
+async def switch_source(request: StartRequest):
+    """Switch live MAVLink monitoring to a new sensor connection string."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    result = ids_service.start_monitoring(request.connection_string, request.drone_id, restart=True)
+    return {"status": "switched", "drone_id": request.drone_id, **result}
 
 
 @router.post("/api/ids/stop")
@@ -109,12 +127,33 @@ async def run_simulation(request: SimulateRequest):
     if not ids_service:
         raise HTTPException(status_code=503, detail="IDS service not initialized")
     
-    result = ids_service.run_simulation(request.scenario, request.drone_id)
+    result = await asyncio.to_thread(ids_service.run_simulation, request.scenario, request.drone_id)
     return {"status": "completed", "scenario": request.scenario, **result}
 
 
+@router.post("/api/ids/replay")
+async def replay_scenario(request: SimulateRequest):
+    """Run a synthetic scenario replay in an isolated engine without resetting live monitoring."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    result = await asyncio.to_thread(ids_service.replay_scenario, request.scenario, request.drone_id)
+    if "error" in result:
+        raise HTTPException(status_code=404, detail=result["error"])
+    return {"status": "completed", **result}
+
+
+@router.get("/api/ids/benchmark")
+async def get_benchmark_results():
+    """Return offline Benchmark V3/V2 accuracy, FPR, latency, and throughput metrics."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return await asyncio.to_thread(ids_service.get_benchmark_results)
+
+
 @router.post("/api/ids/event")
-async def submit_event(request: EventIngestRequest):
+async def submit_event(request: EventIngestRequest, raw_request: Request = None):
     """Submit one telemetry event for canonical (Path A) detection.
 
     Returns the canonical detection output: alerts (rule_id, category,
@@ -125,7 +164,13 @@ async def submit_event(request: EventIngestRequest):
         raise HTTPException(status_code=503, detail="IDS service not initialized")
 
     try:
-        return ids_service.ingest_event(request.model_dump(exclude_unset=True))
+        payload = request.model_dump(exclude_unset=True)
+        if raw_request is not None and raw_request.client and raw_request.client.host:
+            raw_inner = dict(payload.get("raw_payload") or {})
+            raw_inner.setdefault("_source_ip", raw_request.client.host)
+            raw_inner.setdefault("_source_port", raw_request.client.port or 0)
+            payload["raw_payload"] = raw_inner
+        return ids_service.ingest_event(payload)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -177,3 +222,354 @@ async def acknowledge_alert(alert_id: str):
     if result["status"] == "not_found":
         raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found")
     return result
+
+
+@router.get("/api/ids/soc/summary")
+async def get_soc_summary(drone_id: str = "UAV-01"):
+    """Get SOC-level posture summary, incident counts, and breakdowns."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return ids_service.get_soc_summary(drone_id)
+
+
+@router.get("/api/ids/soc/incidents")
+async def get_soc_incidents(status: Optional[str] = None, severity: Optional[str] = None):
+    """Get correlated SOC incidents grouped by rule and drone."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return ids_service.get_soc_incidents(status=status, severity=severity)
+
+
+@router.get("/api/ids/soc/incidents/{incident_id}")
+async def get_soc_incident_forensics(
+    incident_id: str,
+    arkime_query: str = "",
+    display_filter: str = "",
+    log_source: str = "live",
+    limit: int = 60,
+):
+    """Return full forensic drilldown for an active incident: rule, triggered events, and Arkime-filtered tshark logs."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    effective_query = arkime_query or display_filter
+    result = await asyncio.to_thread(
+        ids_service.get_incident_forensics,
+        incident_id,
+        effective_query,
+        log_source,
+        limit,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Incident {incident_id} not found")
+    return result
+
+
+@router.get("/api/ids/forensics/tshark")
+async def query_tshark_logs(
+    arkime_query: str = "",
+    display_filter: str = "",
+    source_ip: Optional[str] = None,
+    incident_id: Optional[str] = None,
+    source: str = "live",
+    limit: int = 80,
+):
+    """Inspect live drone MAVLink traffic or .tlog via Arkime search expression + tshark."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    effective_query = arkime_query or display_filter
+    return await asyncio.to_thread(
+        ids_service.query_tshark_logs,
+        effective_query,
+        source_ip,
+        incident_id,
+        source,
+        limit,
+    )
+
+
+@router.get("/api/ids/forensics/pcap")
+async def download_forensic_pcap(
+    source_ip: Optional[str] = None,
+    incident_id: Optional[str] = None,
+    source: str = "live",
+    limit: int = 300,
+):
+    """Download captured drone MAVLink packets as a Wireshark-ready .pcap file."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    data = await asyncio.to_thread(
+        ids_service.build_forensic_pcap,
+        source_ip,
+        incident_id,
+        source,
+        limit,
+    )
+    suffix = incident_id or source_ip or source or "live"
+    return Response(
+        content=data,
+        media_type="application/vnd.tcpdump.pcap",
+        headers={"Content-Disposition": f"attachment; filename=aeroshield-{suffix}.pcap"},
+    )
+
+
+@router.get("/api/ids/forensics/wireshark-plugin")
+async def download_wireshark_lua_plugin():
+    """Download the MAVLink 2.0 Wireshark Lua dissector (mavlink_2_common.lua)."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    lua_path = await asyncio.to_thread(ids_service.get_lua_dissector_path)
+    if not lua_path.exists():
+        raise HTTPException(status_code=404, detail="MAVLink Wireshark Lua dissector unavailable")
+    return Response(
+        content=lua_path.read_bytes(),
+        media_type="text/x-lua",
+        headers={"Content-Disposition": "attachment; filename=mavlink_2_common.lua"},
+    )
+
+
+@router.post("/api/ids/soc/triage/{alert_id}")
+async def triage_alert(alert_id: str, request: TriageRequest):
+    """Update SOC triage status and analyst note for an alert."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    result = ids_service.triage_alert(
+        alert_id=alert_id,
+        status=request.status,
+        analyst=request.analyst,
+        note=request.note,
+    )
+    if result["status"] == "not_found":
+        raise HTTPException(status_code=404, detail=f"Alert {alert_id} not found")
+    if result["status"] == "invalid_status":
+        raise HTTPException(status_code=422, detail=f"Invalid triage status. Valid: {result['valid']}")
+    return result
+
+
+@router.get("/api/ids/soc/sources")
+async def get_soc_sources():
+    """Get observed MAVLink packet source IPs, ports, and attacker classifications."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return ids_service.get_source_ips()
+
+
+@router.get("/api/ids/soc/export")
+async def export_soc_report(fmt: str = "json"):
+    """Export SOC incidents and alerts as JSON or CSV."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    body, media_type = ids_service.export_soc_report(fmt=fmt)
+    ext = "csv" if media_type == "text/csv" else "json"
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={"Content-Disposition": f"attachment; filename=aeroshield-soc-report.{ext}"},
+    )
+
+
+@router.get("/api/ids/dvd/status")
+@router.get("/api/ids/dvd/ports")
+async def get_dvd_status():
+    """Return wired Damn Vulnerable Drone host port map and reachability."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return await asyncio.to_thread(ids_service.get_dvd_status)
+
+
+@router.post("/api/ids/dvd/stage/{stage}")
+async def trigger_dvd_stage(stage: str):
+    """Trigger a Damn Vulnerable Drone simulator flight stage or reset."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    result = await asyncio.to_thread(ids_service.trigger_dvd_action, stage)
+    if result.get("status") == "invalid_action":
+        raise HTTPException(status_code=422, detail=f"Invalid DVD action. Valid: {result['valid']}")
+    return result
+
+
+@router.post("/api/ids/dvd/qgc")
+async def launch_dvd_qgc():
+    """Launch QGroundControl inside the Damn Vulnerable Drone GCS container."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return await asyncio.to_thread(ids_service.trigger_dvd_action, "qgc")
+
+
+@router.post("/api/ids/dvd/wire")
+async def wire_dvd_telemetry():
+    """Wire DVD Companion Computer UDP destinations to AeroShield (:14550) and QGC (:14555)."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return await asyncio.to_thread(ids_service.wire_dvd_telemetry)
+
+
+@router.get("/api/ids/dvd/attacks")
+async def get_dvd_attacks():
+    """Return catalog of all 14 DVD attack scenarios with live detection status and attacker IPs."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return ids_service.get_dvd_attacks()
+
+
+@router.post("/api/ids/dvd/attack/run-all")
+async def run_all_dvd_attacks():
+    """Execute all 14 live Damn Vulnerable Drone attack scenarios and report detections + attacker IPs."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return await asyncio.to_thread(ids_service.run_all_dvd_attacks)
+
+
+@router.post("/api/ids/dvd/attack/{attack_id}")
+async def run_dvd_attack(attack_id: str):
+    """Execute a live Damn Vulnerable Drone attack scenario against DVD's wired ports."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    result = await asyncio.to_thread(ids_service.run_dvd_attack, attack_id)
+    if result.get("status") == "unknown_attack":
+        raise HTTPException(status_code=404, detail=f"Unknown DVD attack: {attack_id}")
+    return result
+
+
+@router.get("/api/ids/mavproxy/status")
+async def get_mavproxy_status():
+    """Return MAVProxy live telemetry tap status and .tlog recording size."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return ids_service.get_mavproxy_status()
+
+
+@router.post("/api/ids/mavproxy/start")
+async def start_mavproxy_tap(launch_container: bool = False):
+    """Start MAVProxy live telemetry tap (UDP :14552) from DVD Flight Controller."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return await asyncio.to_thread(ids_service.start_mavproxy_tap, launch_container)
+
+
+@router.post("/api/ids/mavproxy/stop")
+async def stop_mavproxy_tap():
+    """Stop MAVProxy live telemetry tap."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return await asyncio.to_thread(ids_service.stop_mavproxy_tap)
+
+
+@router.get("/api/ids/mavproxy/telemetry")
+async def get_mavproxy_telemetry(limit: int = 300):
+    """Get multi-channel real-time MAVProxy telemetry time series for Plotly / UAVLogViewer."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    return ids_service.get_mavproxy_telemetry(limit=limit)
+
+
+@router.get("/api/ids/mavproxy/tlog")
+@router.get("/api/ids/mavproxy/live.tlog")
+async def download_mavproxy_tlog():
+    """Download the live recorded ArduPilot .tlog binary file for ArduPilot UAVLogViewer."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+
+    tap = ids_service.get_mavproxy_tap()
+    if not tap.tlog_path.exists():
+        raise HTTPException(status_code=404, detail="No live MAVProxy .tlog recorded yet")
+    data = tap.tlog_path.read_bytes()
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": "attachment; filename=aeroshield-mavproxy-live.tlog"},
+    )
+
+
+@router.websocket("/api/ids/ws")
+async def realtime_ids_websocket(websocket: WebSocket):
+    """Stream real-time IDS posture, telemetry, alerts, incidents, attacker IPs, and MAVProxy plots."""
+    await websocket.accept()
+    if not ids_service:
+        await websocket.close(code=1011, reason="IDS service not initialized")
+        return
+
+    tick = 0
+    dvd_ports_cache = None
+    last_sent_sig = None
+    last_alert_ver = -1
+    last_tap_count = -1
+    last_dvd_bucket = -1
+    try:
+        while True:
+            dvd_bucket = tick // 12
+            dvd_changed = (dvd_ports_cache is None) or (dvd_bucket != last_dvd_bucket)
+            if dvd_changed:
+                dvd_ports_cache = await asyncio.to_thread(ids_service.get_dvd_status)
+                last_dvd_bucket = dvd_bucket
+
+            state_ver = ids_service._state_version
+            alert_ver = getattr(ids_service, "_alert_version", state_ver)
+            tap_count = ids_service.mavproxy_tap.message_count if ids_service.mavproxy_tap is not None else 0
+            sig = (state_ver, alert_ver, tap_count, dvd_bucket)
+            if sig != last_sent_sig:
+                is_initial = last_sent_sig is None
+                alerts_changed = is_initial or (alert_ver != last_alert_ver)
+                tap_changed = is_initial or (tap_count != last_tap_count)
+
+                payload = {
+                    "ts": asyncio.get_running_loop().time(),
+                    "status": ids_service.get_status("UAV-01"),
+                    "telemetry": ids_service.get_telemetry(),
+                    "events": ids_service.get_events(limit=45),
+                    "sources": ids_service.get_source_ips()["sources"],
+                }
+
+                if alerts_changed:
+                    incidents_list = ids_service.get_soc_incidents()["incidents"]
+                    payload["incidents"] = incidents_list
+                    payload["alerts"] = ids_service.get_alerts(limit=120)
+                    payload["attacks"] = ids_service.get_dvd_attacks()["attacks"]
+                    payload["summary"] = ids_service.get_soc_summary(
+                        "UAV-01",
+                        incidents=incidents_list,
+                        sources=payload["sources"],
+                    )
+                    last_alert_ver = alert_ver
+                else:
+                    payload["summary"] = ids_service.get_soc_summary(
+                        "UAV-01",
+                        sources=payload["sources"],
+                    )
+
+                if is_initial:
+                    payload["rules"] = ids_service.get_rules_status()["rules"]
+                    payload["mission"] = ids_service.get_mission_state()
+
+                if is_initial or dvd_changed:
+                    payload["dvd_ports"] = dvd_ports_cache
+
+                if tap_changed:
+                    payload["mavproxy"] = ids_service.get_mavproxy_telemetry(limit=150)
+                    last_tap_count = tap_count
+
+                await websocket.send_json(payload)
+                last_sent_sig = sig
+            tick += 1
+            await asyncio.sleep(0.65)
+    except (WebSocketDisconnect, Exception):
+        pass

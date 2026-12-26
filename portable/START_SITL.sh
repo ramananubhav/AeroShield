@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
 set -e
 
-cd "$(dirname "$0")/../ardupilot"
+BASE="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -f "$BASE/main.py" ]; then
+    PROJECT="$BASE"
+    ARDUPILOT_DIR="$(cd "$BASE/.." && pwd)/ardupilot"
+else
+    PROJECT="$BASE/aero-shield"
+    ARDUPILOT_DIR="$BASE/ardupilot"
+fi
+
+cd "$ARDUPILOT_DIR"
 
 # sim_vehicle.py needs the pinned pymavlink/waf tooling from the AERO-SHIELD
 # virtualenv when it is present; fall back to the system interpreter otherwise.
-if [ -f ../aero-shield/.venv/bin/activate ]; then
+if [ -f "$PROJECT/.venv/bin/activate" ]; then
   # shellcheck disable=SC1091
-  source ../aero-shield/.venv/bin/activate
+  source "$PROJECT/.venv/bin/activate"
   PY=python
 else
   PY=python3

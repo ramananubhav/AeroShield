@@ -6,7 +6,8 @@ Detects mission deviations and command context anomalies.
 import time
 import logging
 import math
-from typing import List, Optional, Tuple
+from collections import deque
+from typing import Dict, List, Optional, Tuple
 
 from src.models import UAVEvent, UAVState, DetectionResult
 from src.detectors.flight_state import FlightStateMachine
@@ -28,12 +29,15 @@ class MissionDetector:
 
         # Mission tracking
         self.planned_waypoints: List[Tuple[float, float, float]] = []  # (lat, lon, alt)
+        self._mission_by_seq: Dict[int, Tuple[float, float, float]] = {}
         self.mission_start_position: Optional[Tuple[float, float]] = None
         self.last_command_time = 0.0
         self.command_count = 0
 
-        # Mode change tracking
+        # Mode change tracking (10s sliding window for rapid-change detection)
         self.last_mode: str = "UNKNOWN"
+        self.mode_change_window_s: float = 10.0
+        self.mode_change_times: deque = deque()
         self.mode_change_count: int = 0
         self.suspicious_mode_changes: List[dict] = []
 
@@ -61,7 +65,11 @@ class MissionDetector:
             
             # Check for mode change
             if current_mode != self.last_mode and self.last_mode != "UNKNOWN":
-                self.mode_change_count += 1
+                self.mode_change_times.append(event.timestamp)
+                cutoff = event.timestamp - self.mode_change_window_s
+                while self.mode_change_times and self.mode_change_times[0] < cutoff:
+                    self.mode_change_times.popleft()
+                self.mode_change_count = len(self.mode_change_times)
                 
                 # Check if mode change is suspicious
                 is_suspicious, reason = self._check_mode_change(self.last_mode, current_mode, state)
@@ -243,7 +251,15 @@ class MissionDetector:
             lon = payload.get("lon") or (event.position.get("lon") if event.position else None)
             alt = payload.get("alt") or (event.position.get("alt") if event.position else 100.0)
             if lat is not None and lon is not None:
-                self.planned_waypoints.append((float(lat), float(lon), float(alt)))
+                wp = (float(lat), float(lon), float(alt))
+                seq = payload.get("waypoint_seq")
+                if seq is not None:
+                    self._mission_by_seq[int(seq)] = wp
+                    self.planned_waypoints = [
+                        self._mission_by_seq[k] for k in sorted(self._mission_by_seq)
+                    ]
+                elif not self.planned_waypoints or self.planned_waypoints[-1] != wp:
+                    self.planned_waypoints.append(wp)
         elif event.event_type == "MISSION" and isinstance(payload.get("waypoints"), list):
             for wp in payload["waypoints"]:
                 self.planned_waypoints.append((float(wp["lat"]), float(wp["lon"]), float(wp.get("alt", 100.0))))
@@ -327,10 +343,12 @@ class MissionDetector:
         """Reset mission detector state."""
         self.flight_state.reset()
         self.last_mode = "UNKNOWN"
+        self.mode_change_times.clear()
         self.mode_change_count = 0
         self.suspicious_mode_changes.clear()
         self.last_command_time = 0.0
         self.planned_waypoints.clear()
+        self._mission_by_seq.clear()
         self.in_deviation_episode = False
         self.episode_consistent_since = 0.0
         self.param_baseline.clear()

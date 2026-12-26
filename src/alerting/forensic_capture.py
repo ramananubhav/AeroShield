@@ -15,13 +15,16 @@ from src.models import UAVEvent, SecurityAlert
 class ForensicCapture:
     """Automatically captures evidence for forensic investigation."""
 
-    def __init__(self, run_id: str, output_dir: str = "runs"):
+    def __init__(self, run_id: str, output_dir: str = "runs",
+                 max_file_bytes: int = 50 * 1024 * 1024, backup_count: int = 3):
         """
         Initialize forensic capture.
 
         Args:
             run_id: Unique run identifier
             output_dir: Base output directory
+            max_file_bytes: Rotate JSONL files once they reach this size (0 disables)
+            backup_count: Number of rotated backup files to retain per stream
         """
         self.run_id = run_id
         self.output_dir = os.path.join(output_dir, run_id)
@@ -31,9 +34,30 @@ class ForensicCapture:
         self.alerts_file = os.path.join(self.output_dir, "alerts.jsonl")
         self.state_file = os.path.join(self.output_dir, "state.jsonl")
 
+        self.max_file_bytes = max_file_bytes
+        self.backup_count = backup_count
+
         self.event_count = 0
         self.alert_count = 0
         self.start_time = time.time()
+
+    def _rotate_if_needed(self, path: str) -> None:
+        """Rotate ``path`` -> ``path.1`` .. ``path.<backup_count>`` when oversized."""
+        if self.max_file_bytes <= 0 or self.backup_count <= 0:
+            return
+        if not os.path.exists(path) or os.path.getsize(path) < self.max_file_bytes:
+            return
+        for idx in range(self.backup_count, 0, -1):
+            src = path if idx == 1 else f"{path}.{idx - 1}"
+            dst = f"{path}.{idx}"
+            if os.path.exists(src):
+                os.replace(src, dst)
+
+    def _append_jsonl(self, path: str, record: dict) -> None:
+        """Rotate if needed and append one JSONL line."""
+        self._rotate_if_needed(path)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record) + "\n")
 
     def capture_alert(self, alert: SecurityAlert) -> None:
         """
@@ -42,8 +66,7 @@ class ForensicCapture:
         Args:
             alert: SecurityAlert to capture
         """
-        with open(self.alerts_file, "a") as f:
-            f.write(json.dumps(asdict(alert)) + "\n")
+        self._append_jsonl(self.alerts_file, asdict(alert))
         self.alert_count += 1
 
     def capture_event(self, event: UAVEvent) -> None:
@@ -53,8 +76,7 @@ class ForensicCapture:
         Args:
             event: UAVEvent to capture
         """
-        with open(self.events_file, "a") as f:
-            f.write(json.dumps(asdict(event)) + "\n")
+        self._append_jsonl(self.events_file, asdict(event))
         self.event_count += 1
 
     def capture_state(self, state: dict) -> None:
@@ -64,8 +86,7 @@ class ForensicCapture:
         Args:
             state: State dictionary to capture
         """
-        with open(self.state_file, "a") as f:
-            f.write(json.dumps({"timestamp": time.time(), **state}) + "\n")
+        self._append_jsonl(self.state_file, {"timestamp": time.time(), **state})
 
     def save_run(self) -> str:
         """

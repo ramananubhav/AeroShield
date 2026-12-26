@@ -1,0 +1,97 @@
+# Damn Vulnerable Drone (DVD) Serving Ports & Endpoints
+simulator_url: "http://127.0.0.1:8000"
+companion_url: "http://127.0.0.1:3000"
+default_ids_connection: "udp:0.0.0.0:14550"
+
+ports:
+  - id: simulator
+    service: "DVD Simulator Console"
+    proto: "HTTP"
+    port: 8000
+    target: "http://127.0.0.1:8000"
+    mavlink_conn: null
+    role: "DVD Web Management & Stage Control"
+  - id: gazebo_gzweb
+    service: "DVD Gazebo 3D (gzweb)"
+    proto: "HTTP"
+    port: 8080
+    target: "http://127.0.0.1:8080"
+    mavlink_conn: null
+    role: "Gazebo Classic 11 Web 3D Viewer"
+  - id: companion_web
+    service: "DVD Companion Web UI"
+    proto: "HTTP"
+    port: 3000
+    target: "http://127.0.0.1:3000"
+    mavlink_conn: null
+    role: "Companion Computer Telemetry & Wi-Fi Config"
+  - id: companion_mavlink_tcp
+    service: "DVD MAVLink Router (Companion)"
+    proto: "TCP"
+    port: 5760
+    target: "127.0.0.1:5760"
+    mavlink_conn: "tcp:127.0.0.1:5760"
+    role: "MAVLink v2 TCP Server (mavlink-routerd)"
+  - id: fc_sitl_tcp
+    service: "DVD Flight Controller SITL"
+    proto: "TCP"
+    port: 5762
+    target: "127.0.0.1:5762"
+    mavlink_conn: "tcp:127.0.0.1:5762"
+    role: "Direct ArduCopter SITL Serial0 Bridge"
+  - id: ids_telemetry_udp
+    service: "AeroShield SOC IDS Telemetry"
+    proto: "UDP"
+    port: 14550
+    target: "0.0.0.0:14550"
+    mavlink_conn: "udp:0.0.0.0:14550"
+    role: "Primary DVD -> SOC IDS MAVLink Feed"
+  - id: gcs_mavproxy_udp
+    service: "DVD GCS MAVProxy"
+    proto: "UDP"
+    port: 14551
+    target: "127.0.0.1:14551"
+    mavlink_conn: "udp:127.0.0.1:14551"
+    role: "Ground Control Station MAVProxy Endpoint"
+  - id: qgc_udp
+    service: "DVD QGroundControl Link"
+    proto: "UDP"
+    port: 14555
+    target: "127.0.0.1:14555"
+    mavlink_conn: "udp:127.0.0.1:14555"
+    role: "QGroundControl v5.1.4 Telemetry Endpoint"
+  - id: companion_mavlink_udp
+    service: "DVD Companion MAVLink"
+    proto: "UDP"
+    port: 14540
+    target: "127.0.0.1:14540"
+    mavlink_conn: "udp:127.0.0.1:14540"
+    role: "Companion Flask Telemetry Listener"
+  - id: mavros_udp
+    service: "DVD MAVROS Bridge"
+    proto: "UDP"
+    port: 14560
+    target: "127.0.0.1:14560"
+    mavlink_conn: "udp:127.0.0.1:14560"
+    role: "ROS 2 Humble MAVROS Telemetry Bridge"
+  - id: rtsp_camera
+    service: "DVD Onboard RTSP Camera"
+    proto: "TCP"
+    port: 554
+    target: "rtsp://127.0.0.1:554"
+    mavlink_conn: null
+    role: "Simulated Onboard RTSP Video Stream"
+  - id: companion_ssh
+    service: "DVD Companion SSH"
+    proto: "TCP"
+    port: 2223
+    target: "ssh://127.0.0.1:2223"
+    mavlink_conn: null
+    role: "Companion Computer SSH Access"
+  - id: mavproxy_asterix_udp
+    service: "DVD MAVProxy Asterix"
+    proto: "UDP"
+    port: 45454
+    target: "127.0.0.1:45454"
+    mavlink_conn: null
+    role: "MAVProxy Asterix Receiver Port"

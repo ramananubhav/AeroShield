@@ -112,6 +112,7 @@ class MAVLinkListener:
 
         # Delivery
         self._callback: Optional[Callable[[UAVEvent], None]] = None
+        self._raw_packet_callback: Optional[Callable[[float, str, int, bytes, str, int, int], None]] = None
         self._queue: deque = deque()          # bounded queue for events()
         self.queue_maxsize = int(queue_maxsize)
 
@@ -133,6 +134,10 @@ class MAVLinkListener:
         self.last_component_id = -1
         self.source_system_id: Optional[int] = None
         self.source_component_id: Optional[int] = None
+        self.last_source_ip: Optional[str] = None
+        self.last_source_port: Optional[int] = None
+        self._last_peer_addr: Optional[tuple] = None
+        self.source_ip_counts: Dict[str, int] = {}
 
         # Most recent genuine barometric altitude (m) from SCALED_PRESSURE.
         # Cached and surfaced on the next GLOBAL_POSITION_INT raw_payload so
@@ -158,6 +163,12 @@ class MAVLinkListener:
     def register_callback(self, callback: Callable[[UAVEvent], None]):
         """Set the per-event callback (e.g. IDSService._process_event)."""
         self._callback = callback
+
+    def register_raw_packet_callback(
+        self, callback: Optional[Callable[[float, str, int, bytes, str, int, int], None]]
+    ):
+        """Set an optional callback for raw incoming MAVLink wire packets."""
+        self._raw_packet_callback = callback
 
     def start(self) -> bool:
         """Start listening without blocking the caller.
@@ -232,6 +243,9 @@ class MAVLinkListener:
             "connection_string": self.connection_string,
             "source_system_id": self.source_system_id,
             "source_component_id": self.source_component_id,
+            "last_source_ip": self.last_source_ip,
+            "last_source_port": self.last_source_port,
+            "source_ip_counts": dict(self.source_ip_counts),
             "last_receive_time": self.last_receive_time,
             "last_heartbeat_time": self.last_heartbeat_time,
             # Seconds since the last vehicle HEARTBEAT, measured when these
@@ -272,9 +286,26 @@ class MAVLinkListener:
                 if msg is None:
                     continue
 
+                now_wall = time.time()
                 self.messages_received += 1
-                self.last_receive_time = time.time()
+                self.last_receive_time = now_wall
                 self.last_message_type = msg.get_type()
+
+                if self._raw_packet_callback is not None:
+                    try:
+                        raw_buf = msg.get_msgbuf()
+                        if raw_buf:
+                            self._raw_packet_callback(
+                                now_wall,
+                                self.last_source_ip or "127.0.0.1",
+                                int(self.last_source_port or 0),
+                                bytes(raw_buf),
+                                self.last_message_type,
+                                int(msg.get_srcSystem()),
+                                int(msg.get_srcComponent()),
+                            )
+                    except Exception:
+                        pass
 
                 try:
                     event = self._convert_to_event(msg)
@@ -319,6 +350,7 @@ class MAVLinkListener:
             return True
         try:
             self.connection = mavutil.mavlink_connection(self.connection_string)
+            self._install_peer_tracker(self.connection)
             self.connected = True
             self._state = "CONNECTED"
             logger.info("MAVLink connected to %s", self.connection_string)
@@ -327,6 +359,45 @@ class MAVLinkListener:
             self.errors += 1
             logger.error("MAVLink connection failed: %s", exc)
             return False
+
+    def _install_peer_tracker(self, conn) -> None:
+        """Wrap UDP/TCP socket object so recvfrom retains genuine sender (ip, port)."""
+        port = getattr(conn, "port", None)
+        if port is None:
+            return
+        if hasattr(port, "recvfrom"):
+            listener = self
+
+            class _TrackedSocket:
+                def __init__(self, inner):
+                    self._inner = inner
+
+                def fileno(self):
+                    return self._inner.fileno()
+
+                def recvfrom(self, *args, **kwargs):
+                    data, addr = self._inner.recvfrom(*args, **kwargs)
+                    if isinstance(addr, tuple) and len(addr) >= 2:
+                        src_ip, src_port = str(addr[0]), int(addr[1])
+                        listener._last_peer_addr = (src_ip, src_port)
+                        listener.last_source_ip = src_ip
+                        listener.last_source_port = src_port
+                    return data, addr
+
+                def __getattr__(self, name):
+                    return getattr(self._inner, name)
+
+            conn.port = _TrackedSocket(port)
+        elif hasattr(port, "getpeername"):
+            try:
+                peer = port.getpeername()
+                if isinstance(peer, tuple) and len(peer) >= 2:
+                    src_ip, src_port = str(peer[0]), int(peer[1])
+                    self._last_peer_addr = (src_ip, src_port)
+                    self.last_source_ip = src_ip
+                    self.last_source_port = src_port
+            except OSError:
+                pass
 
     def _recv(self, timeout: Optional[float]):
         """Receive ONE matching message; returns None on timeout."""
@@ -426,6 +497,14 @@ class MAVLinkListener:
             message_type=msg_type,
         )
 
+        peer = self._last_peer_addr or getattr(self.connection, "last_address", None)
+        if isinstance(peer, tuple) and len(peer) >= 2:
+            src_ip, src_port = str(peer[0]), int(peer[1])
+            self.last_source_ip = src_ip
+            self.last_source_port = src_port
+            self.source_ip_counts[src_ip] = self.source_ip_counts.get(src_ip, 0) + 1
+            event.raw_payload = {"_source_ip": src_ip, "_source_port": src_port}
+
         # Source identity tracking (single-UAV foundation).
         sys_id = event.system_id
         comp_id = event.component_id
@@ -465,6 +544,8 @@ class MAVLinkListener:
             }
             if self.last_baro_alt is not None:
                 payload["baro_alt"] = self.last_baro_alt
+            if isinstance(event.raw_payload, dict):
+                payload.update(event.raw_payload)
             event.raw_payload = payload
             event.severity = "INFO"
 
@@ -510,7 +591,7 @@ class MAVLinkListener:
             }
             # The HUD values exactly as the vehicle reports them (m, m/s, deg,
             # %), for operator display; the canonical velocity above is unchanged.
-            event.raw_payload = {
+            raw_hud = {
                 "groundspeed": msg.groundspeed,
                 "airspeed": msg.airspeed,
                 "alt": msg.alt,
@@ -518,6 +599,9 @@ class MAVLinkListener:
                 "heading": msg.heading,
                 "throttle": msg.throttle,
             }
+            if isinstance(event.raw_payload, dict):
+                raw_hud.update(event.raw_payload)
+            event.raw_payload = raw_hud
             event.severity = "INFO"
 
         elif msg_type == "COMMAND_ACK":
@@ -545,7 +629,10 @@ class MAVLinkListener:
                 "param6": msg.param6,
                 "param7": msg.param7,
             }
-            event.raw_payload = dict(event.command)
+            if isinstance(event.raw_payload, dict):
+                event.raw_payload.update(dict(event.command))
+            else:
+                event.raw_payload = dict(event.command)
             event.severity = "INFO"
 
         elif msg_type == "MISSION_CURRENT":
@@ -560,13 +647,16 @@ class MAVLinkListener:
             alt = float(msg.z)  # MISSION_ITEM_INT.z is already metres
             event.event_type = "MISSION_ITEM"
             event.position = {"lat": lat, "lon": lon, "alt": alt}
-            event.raw_payload = {
+            mi_payload = {
                 "waypoint_seq": msg.seq,
                 "lat": lat,
                 "lon": lon,
                 "alt": alt,
                 "command": msg.command,
             }
+            if isinstance(event.raw_payload, dict):
+                mi_payload.update(event.raw_payload)
+            event.raw_payload = mi_payload
             event.severity = "INFO"
 
         elif msg_type == "SCALED_PRESSURE":
@@ -595,7 +685,10 @@ class MAVLinkListener:
             text = msg.text
             if isinstance(text, bytes):
                 text = text.decode("utf-8", errors="ignore")
-            event.raw_payload = {"text": text.rstrip("\x00")}
+            st_payload = {"text": text.rstrip("\x00")}
+            if isinstance(event.raw_payload, dict):
+                st_payload.update(event.raw_payload)
+            event.raw_payload = st_payload
 
         elif msg_type == "PARAM_VALUE":
             event.event_type = "PARAM_VALUE"
@@ -603,11 +696,14 @@ class MAVLinkListener:
             if isinstance(name, bytes):
                 name = name.decode("utf-8", errors="ignore")
             name = name.rstrip("\x00")
-            event.raw_payload = {
+            pv_payload = {
                 "param_name": name,        # canonical key used by R014
                 "param_id": name,
                 "param_value": msg.param_value,
             }
+            if isinstance(event.raw_payload, dict):
+                pv_payload.update(event.raw_payload)
+            event.raw_payload = pv_payload
             event.severity = "INFO"
 
         return event

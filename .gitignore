@@ -49,6 +49,11 @@ Thumbs.db
 *.avi
 *.mov
 
+# --- Frontend dependencies & build outputs ---
+node_modules/
+.vite/
+*.pcap
+
 # --- Secrets (must never be committed) ---
 .env
 *.pem

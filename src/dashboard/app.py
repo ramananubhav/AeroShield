@@ -1,4 +1,4 @@
-"""
+r"""
 AERO-SHIELD Streamlit Dashboard — Real-Time IDS Operator Console
 ===============================================================
 Professional drone cybersecurity operations console.
@@ -15,6 +15,7 @@ Run with:
 
 from __future__ import annotations
 
+import os
 import time
 import json
 import threading
@@ -38,7 +39,7 @@ from src.models import UAVEvent
 BENCHMARK_FILE = Path("runs/benchmark/v3/BENCH-V3-FULL.jsonl")
 BENCHMARK_FILE_LEGACY = Path("runs/benchmark/results.jsonl")
 
-API_BASE = "http://localhost:5000"
+API_BASE = os.environ.get("AERO_API_BASE", "http://localhost:5001")
 POLL_INTERVAL = 1.0  # seconds
 
 RISK_COLORS = {
@@ -360,14 +361,70 @@ class LiveClient:
         return self._get("/api/ids/threats")
     
     def acknowledge(self, alert_id: str) -> Optional[dict]:
+        return self._post(f"/api/ids/acknowledge/{alert_id}")
+
+    def _post(self, endpoint: str, payload: Optional[dict] = None) -> Optional[dict]:
         import httpx
         try:
-            resp = httpx.post(f"{self.base_url}/api/ids/acknowledge/{alert_id}", timeout=5.0)
+            resp = httpx.post(f"{self.base_url}{endpoint}", json=payload, timeout=5.0)
             if resp.status_code == 200:
+                self.connected = True
                 return resp.json()
+            self.last_error = f"HTTP {resp.status_code}"
+            return None
+        except Exception as exc:
+            self.last_error = str(exc)
+            return None
+
+    def get_soc_summary(self, drone_id: str = "UAV-01") -> Optional[dict]:
+        return self._get(f"/api/ids/soc/summary?drone_id={drone_id}")
+
+    def get_soc_incidents(self, status: Optional[str] = None, severity: Optional[str] = None) -> Optional[dict]:
+        params = []
+        if status and status != "ALL":
+            params.append(f"status={status}")
+        if severity and severity != "ALL":
+            params.append(f"severity={severity}")
+        qs = ("?" + "&".join(params)) if params else ""
+        return self._get(f"/api/ids/soc/incidents{qs}")
+
+    def triage_alert(self, alert_id: str, status: str, analyst: str = "soc-analyst",
+                     note: str = "") -> Optional[dict]:
+        return self._post(
+            f"/api/ids/soc/triage/{alert_id}",
+            {"status": status, "analyst": analyst, "note": note},
+        )
+
+    def switch_source(self, connection_string: str, drone_id: str = "UAV-01") -> Optional[dict]:
+        return self._post(
+            "/api/ids/switch_source",
+            {"connection_string": connection_string, "drone_id": drone_id, "restart": True},
+        )
+
+    def export_soc_report(self, fmt: str = "json") -> Optional[str]:
+        import httpx
+        try:
+            resp = httpx.get(f"{self.base_url}/api/ids/soc/export?fmt={fmt}", timeout=5.0)
+            if resp.status_code == 200:
+                return resp.text
             return None
         except Exception:
             return None
+
+    def get_dvd_status(self) -> Optional[dict]:
+        return self._get("/api/ids/dvd/ports")
+
+    def run_dvd_attack(self, attack_id: str) -> Optional[dict]:
+        return self._post(f"/api/ids/dvd/attack/{attack_id}")
+
+    def trigger_dvd_stage(self, stage: str) -> Optional[dict]:
+        return self._post(f"/api/ids/dvd/stage/{stage}")
+
+    def launch_dvd_qgc(self) -> Optional[dict]:
+        return self._post("/api/ids/dvd/qgc")
+
+    def wire_dvd_telemetry(self) -> Optional[dict]:
+        return self._post("/api/ids/dvd/wire")
 
 
 def _safe_float(value, default="—"):
@@ -393,7 +450,7 @@ def _safe_alt(alt):
 def _safe_battery(batt):
     """Safely format battery voltage — show '—' if unavailable."""
     if not batt:
-        return "—"
+        return "—", None
     try:
         voltage = float(batt.get("voltage", 0) or 0)
         remaining = batt.get("remaining")
@@ -546,7 +603,7 @@ def _v3_record_to_row(r: dict) -> Optional[dict]:
         "Latency": (f"{r['official_detection_latency_ms']:.1f} ms"
                     if r.get("official_detection_latency_ms") is not None else "—"),
         "Throughput": (
-            f"{r.get('stream_event_count') / max(r.get('stream_duration_s') or 0.0, 1e-9):,.0f} ev/s"
+            f"{(r.get('stream_event_count') or 0) / max(r.get('stream_duration_s') or 0.0, 1e-9):,.0f} ev/s"
             if r.get("stream_duration_s") else "—"
         ),
         "CPU%": None, "RAM MB": None,
@@ -975,7 +1032,7 @@ def _render_live_fragment(live: dict, client: LiveClient) -> None:
 
     # UAV info
     drone_id = status.get("drone_id", "UAV-01")
-    autopilot = "ArduCopter"
+    autopilot = "DVD · ArduCopter"
     hb_age_s = listener_stats.get("heartbeat_age_s")
     if hb_age_s is None and listener_stats.get("last_heartbeat_time"):
         # IDS without heartbeat_age_s: fall back to the reported heartbeat time
@@ -1554,7 +1611,7 @@ def _render_detection_evidence(threats: list, telemetry: dict) -> None:
                 <div><div style="color:#6e7681;">Severity</div>
                     <div style="color:{sev_color};">{severity}</div></div>
                 <div><div style="color:#6e7681;">Latency</div>
-                    <div style="color:#c9d1d9;">{detection_latency:.0f} ms</div></div>
+                    <div style="color:#c9d1d9;">{detection_latency:.2f} ms</div></div>
             </div>
             <div style="color:#6e7681;font-family:'Courier New',monospace;font-size:0.85rem;">
                 VERIFIED:
@@ -1624,6 +1681,24 @@ def _render_incident_details(alert: dict, client: LiveClient, live: dict, link_o
                     st.caption("Acknowledged; status updates on the next poll.")
                 else:
                     st.caption("Acknowledge failed (API unreachable?).")
+        triage_fn = getattr(client, "triage_alert", None)
+        if callable(triage_fn):
+            with st.expander("SOC Triage & Analyst Note", expanded=False):
+                t_col1, t_col2 = st.columns([1, 2])
+                with t_col1:
+                    new_status = st.selectbox(
+                        "Status",
+                        ["OPEN", "INVESTIGATING", "RESOLVED", "FALSE_POSITIVE"],
+                        key=f"triage_status_{alert_id}",
+                    )
+                with t_col2:
+                    note = st.text_input("Analyst note", key=f"triage_note_{alert_id}")
+                if st.button("Save Triage", key=f"triage_save_{alert_id}"):
+                    res = triage_fn(alert_id, new_status, note=note)
+                    if res and res.get("status") == "updated":
+                        st.success(f"Alert {alert_id} set to {new_status}.")
+                    else:
+                        st.warning("Triage update failed (API unreachable?).")
 
 
 # ---------------------------------------------------------------------------
@@ -1938,11 +2013,333 @@ def render_benchmark_page() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Page: SOC Center
+# ---------------------------------------------------------------------------
+
+def render_soc_center_page() -> None:
+    """SOC Analyst Operations Center — correlated incidents, triage, sensor switching, exports."""
+    st.header("SOC Operations Center")
+
+    live = st.session_state.setdefault("live", {"client": LiveClient(), "last_poll": 0, "selected_alert_id": None})
+    client: LiveClient = live["client"]
+
+    summary = client.get_soc_summary() or {}
+    if not summary:
+        st.warning(f"SOC API unreachable at {API_BASE}. Start the API server with `python main.py live-api`.")
+        return
+
+    inc_counts = summary.get("incident_status") or {}
+    k1, k2, k3, k4, k5, k6 = st.columns(6)
+    k1.metric("Open Incidents", inc_counts.get("OPEN", 0))
+    k2.metric("Investigating", inc_counts.get("INVESTIGATING", 0))
+    k3.metric("Resolved / FP", inc_counts.get("RESOLVED", 0) + inc_counts.get("FALSE_POSITIVE", 0))
+    k4.metric("Event Rate", f"{summary.get('event_rate_eps', 0.0):.1f} ev/s")
+    k5.metric("Avg Latency", f"{summary.get('avg_detection_latency_ms', 0.0):.2f} ms")
+    k6.metric("Risk Posture", f"{summary.get('risk_score', 0.0):.0f} ({summary.get('risk_level', 'LOW')})")
+
+    # Sensor / Target Management + Damn Vulnerable Drone quick presets
+    with st.expander("Sensor Feed & Target Integration (SITL / Damn Vulnerable Drone)", expanded=True):
+        s_col1, s_col2, s_col3 = st.columns([2, 2, 1])
+        with s_col1:
+            preset = st.selectbox(
+                "Target Preset",
+                [
+                    "DVD SOC IDS Telemetry Tap (udp:0.0.0.0:14550)",
+                    "DVD Companion MAVLink Router (tcp:127.0.0.1:5760)",
+                    "DVD Flight Controller SITL (tcp:127.0.0.1:5762)",
+                    "DVD GCS MAVProxy (udp:127.0.0.1:14551)",
+                    "DVD QGroundControl Link (udp:127.0.0.1:14555)",
+                    "DVD Companion MAVLink (udp:127.0.0.1:14540)",
+                    "DVD MAVROS Bridge (udp:127.0.0.1:14560)",
+                    "Custom",
+                ],
+            )
+            preset_map = {
+                "DVD SOC IDS Telemetry Tap (udp:0.0.0.0:14550)": "udp:0.0.0.0:14550",
+                "DVD Companion MAVLink Router (tcp:127.0.0.1:5760)": "tcp:127.0.0.1:5760",
+                "DVD Flight Controller SITL (tcp:127.0.0.1:5762)": "tcp:127.0.0.1:5762",
+                "DVD GCS MAVProxy (udp:127.0.0.1:14551)": "udp:127.0.0.1:14551",
+                "DVD QGroundControl Link (udp:127.0.0.1:14555)": "udp:127.0.0.1:14555",
+                "DVD Companion MAVLink (udp:127.0.0.1:14540)": "udp:127.0.0.1:14540",
+                "DVD MAVROS Bridge (udp:127.0.0.1:14560)": "udp:127.0.0.1:14560",
+            }
+            default_conn = preset_map.get(preset, summary.get("active_source") or "udp:0.0.0.0:14550")
+        with s_col2:
+            conn_input = st.text_input("Connection String", value=default_conn)
+        with s_col3:
+            st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+            if st.button("Switch Sensor", use_container_width=True):
+                res = client.switch_source(conn_input.strip(), drone_id="UAV-01")
+                if res:
+                    st.success(f"Switched live listener to {conn_input}")
+                else:
+                    st.error("Failed to switch sensor source.")
+        st.caption(
+            f"Active feed: `{summary.get('active_source') or 'unconfigured'}` · "
+            "DVD Simulator Console: `http://localhost:8000` · DVD Companion Computer: `http://localhost:3000`"
+        )
+
+    # Wired Damn Vulnerable Drone Ports & Live Attack Execution
+    with st.expander("Damn Vulnerable Drone (DVD) Serving Ports & Live Attack Scenarios", expanded=True):
+        dvd_status = client.get_dvd_status() or {}
+        ports = dvd_status.get("ports") or []
+        if ports:
+            st.dataframe(
+                [
+                    {
+                        "Service": p["service"],
+                        "Proto": p["proto"],
+                        "Port": p["port"],
+                        "Host Target": p["target"],
+                        "Role": p.get("role", ""),
+                        "Status": "ONLINE" if p["reachable"] else "OFFLINE",
+                    }
+                    for p in ports
+                ],
+                hide_index=True,
+                use_container_width=True,
+            )
+        a_col1, a_col2 = st.columns([2, 1])
+        with a_col1:
+            attack_choice = st.selectbox(
+                "DVD Attack Scenario (executes against live DVD containers)",
+                [
+                    "dvd-mode-injection",
+                    "dvd-rth-override",
+                    "dvd-param-tamper",
+                    "dvd-gps-spoof",
+                ],
+            )
+        with a_col2:
+            st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+            if st.button("Execute DVD Attack", use_container_width=True):
+                res = client.run_dvd_attack(attack_choice)
+                if res and res.get("status") == "executed":
+                    st.warning(f"Executed `{attack_choice}` -> expected SOC rule `{res.get('expected_rule')}`")
+                else:
+                    st.error(f"Attack failed: {(res or {}).get('detail', 'check DVD stage 1 status')}")
+
+    # Filter & Export bar
+    f1, f2, f3, f4 = st.columns([1.2, 1.2, 1.2, 1.2])
+    with f1:
+        status_filter = st.selectbox("Status Filter", ["ALL", "OPEN", "INVESTIGATING", "RESOLVED", "FALSE_POSITIVE"])
+    with f2:
+        sev_filter = st.selectbox("Severity Filter", ["ALL", "CRITICAL", "HIGH", "MEDIUM", "LOW"])
+    with f3:
+        csv_data = client.export_soc_report("csv") or ""
+        st.download_button(
+            "Export CSV",
+            data=csv_data,
+            file_name="aeroshield-soc-incidents.csv",
+            mime="text/csv",
+            disabled=not bool(csv_data),
+            use_container_width=True,
+        )
+    with f4:
+        json_data = client.export_soc_report("json") or ""
+        st.download_button(
+            "Export JSON",
+            data=json_data,
+            file_name="aeroshield-soc-report.json",
+            mime="application/json",
+            disabled=not bool(json_data),
+            use_container_width=True,
+        )
+
+    incidents_payload = client.get_soc_incidents(status=status_filter, severity=sev_filter) or {}
+    incidents = incidents_payload.get("incidents") or []
+
+    if not incidents:
+        st.info("No correlated incidents match the current filter.")
+    else:
+        rows = [
+            {
+                "Incident": inc["incident_id"],
+                "Rule": inc["rule_id"],
+                "Tactic": inc["tactic"],
+                "Severity": inc["highest_severity"],
+                "Status": inc["status"],
+                "Hits": inc["count"],
+                "Avg Latency (ms)": inc["avg_latency_ms"],
+                "Last Seen": format_ts(inc["last_seen"]),
+                "Description": inc["latest_description"],
+            }
+            for inc in incidents
+        ]
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+
+        st.subheader("Incident Triage Workbench")
+        inc_options = {f"{inc['incident_id']} — {inc['tactic']} ({inc['highest_severity']}, {inc['status']})": inc for inc in incidents}
+        chosen_label = st.selectbox("Select Incident", list(inc_options.keys()))
+        chosen = inc_options[chosen_label]
+        st.markdown(f"**Technique:** `{chosen['technique']}`  \n**Playbook:** {chosen['playbook']}")
+
+        w1, w2, w3 = st.columns([1, 2, 1])
+        with w1:
+            triage_status = st.selectbox(
+                "Set Status",
+                ["OPEN", "INVESTIGATING", "RESOLVED", "FALSE_POSITIVE"],
+                index=["OPEN", "INVESTIGATING", "RESOLVED", "FALSE_POSITIVE"].index(chosen["status"])
+                if chosen["status"] in ("OPEN", "INVESTIGATING", "RESOLVED", "FALSE_POSITIVE") else 0,
+                key="soc_workbench_status",
+            )
+        with w2:
+            triage_note = st.text_input("Investigation Note", key="soc_workbench_note")
+        with w3:
+            st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+            if st.button("Apply Triage", use_container_width=True):
+                res = client.triage_alert(chosen["latest_alert_id"], triage_status, note=triage_note)
+                if res and res.get("status") == "updated":
+                    st.success(f"Updated {chosen['latest_alert_id']} -> {triage_status}")
+                    st.rerun()
+                else:
+                    st.error("Failed to apply triage.")
+
+        if chosen.get("notes"):
+            st.markdown("**Analyst Audit Trail:**")
+            for entry in chosen["notes"]:
+                st.caption(f"[{format_ts(entry['timestamp'])}] {entry['analyst']}: {entry['note']}")
+
+    # Breakdowns
+    b1, b2 = st.columns(2)
+    with b1:
+        st.subheader("Alerts by Category")
+        st.json(summary.get("alerts_by_category") or {})
+    with b2:
+        st.subheader("Alerts by Rule")
+        st.json(summary.get("alerts_by_rule") or {})
+
+
+# ---------------------------------------------------------------------------
+# Page: DVD Ports & Lab
+# ---------------------------------------------------------------------------
+
+def render_dvd_ports_page() -> None:
+    """Damn Vulnerable Drone Serving Ports, QGroundControl, Stages & Live Attacks."""
+    st.header("Damn Vulnerable Drone (DVD) — Serving Ports & Lab")
+
+    live = st.session_state.setdefault("live", {"client": LiveClient(), "last_poll": 0, "selected_alert_id": None})
+    client: LiveClient = live["client"]
+
+    dvd_status = client.get_dvd_status() or {}
+    if not dvd_status:
+        st.warning(f"AeroShield API unreachable at {API_BASE}.")
+        return
+
+    ports = dvd_status.get("ports") or []
+    sim_url = dvd_status.get("simulator_url", "http://127.0.0.1:8000")
+    comp_url = dvd_status.get("companion_url", "http://127.0.0.1:3000")
+    active_src = dvd_status.get("active_ids_source") or "unconfigured"
+
+    m1, m2, m3, m4, m5 = st.columns(5)
+    online_cnt = sum(1 for p in ports if p.get("reachable"))
+    m1.metric("DVD Ports Online", f"{online_cnt}/{len(ports)}")
+    m2.metric("Active IDS Feed", active_src)
+    m3.metric("Simulator Console", ":8000")
+    m4.metric("Gazebo 3D (gzweb)", ":8080")
+    m5.metric("Companion Web UI", ":3000")
+
+    st.markdown(
+        f"**Web Consoles:** [DVD Simulator (`{sim_url}`)]({sim_url}) · "
+        f"[Gazebo 3D (`http://127.0.0.1:8080`)](http://127.0.0.1:8080) · "
+        f"[DVD Companion (`{comp_url}`)]({comp_url}) · "
+        f"[AeroShield API Docs (`{API_BASE}/docs`)]({API_BASE}/docs)"
+    )
+
+    st.subheader("All DVD & AeroShield Serving Ports")
+    all_rows = [
+        {
+            "Service": p["service"],
+            "Proto": p["proto"],
+            "Port": p["port"],
+            "Endpoint": p["target"],
+            "MAVLink Feed": p.get("mavlink_conn") or "—",
+            "Role": p.get("role", ""),
+            "Status": "ONLINE" if p.get("reachable") else "OFFLINE",
+        }
+        for p in ports
+    ] + [
+        {
+            "Service": "AeroShield SOC FastAPI",
+            "Proto": "HTTP",
+            "Port": 5000,
+            "Endpoint": API_BASE,
+            "MAVLink Feed": "—",
+            "Role": "SOC IDS REST API & Triage Engine",
+            "Status": "ONLINE",
+        },
+        {
+            "Service": "AeroShield SOC Dashboard",
+            "Proto": "HTTP",
+            "Port": 8501,
+            "Endpoint": "http://127.0.0.1:8501",
+            "MAVLink Feed": "—",
+            "Role": "SOC Operator Console (Streamlit)",
+            "Status": "ONLINE",
+        },
+    ]
+    st.dataframe(all_rows, hide_index=True, use_container_width=True)
+
+    # Quick-connect to any MAVLink-capable DVD port
+    mav_ports = [p for p in ports if p.get("mavlink_conn")]
+    if mav_ports:
+        st.subheader("Connect AeroShield IDS to DVD Port")
+        p_col1, p_col2 = st.columns([3, 1])
+        with p_col1:
+            options = {f"{p['service']} — {p['mavlink_conn']}": p["mavlink_conn"] for p in mav_ports}
+            chosen = st.selectbox("Select DVD MAVLink Port", list(options.keys()), key="dvd_port_select")
+        with p_col2:
+            st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+            if st.button("Monitor Selected Port", use_container_width=True):
+                res = client.switch_source(options[chosen], drone_id="UAV-01")
+                if res:
+                    st.success(f"IDS now monitoring {options[chosen]}")
+                else:
+                    st.error("Failed to switch IDS feed.")
+
+    st.subheader("DVD Flight Stage, QGroundControl & Telemetry Wiring")
+    c1, c2, c3, c4, c5, c6 = st.columns(6)
+    if c1.button("Stage 1: Boot", use_container_width=True):
+        st.info((client.trigger_dvd_stage("stage1") or {}).get("message", "Triggered stage1"))
+    if c2.button("Stage 2: Takeoff", use_container_width=True):
+        st.info((client.trigger_dvd_stage("stage2") or {}).get("message", "Triggered stage2"))
+    if c3.button("Stage 3: Auto", use_container_width=True):
+        st.info((client.trigger_dvd_stage("stage3") or {}).get("message", "Triggered stage3"))
+    if c4.button("Stage 4: RTL", use_container_width=True):
+        st.info((client.trigger_dvd_stage("stage4") or {}).get("message", "Triggered stage4"))
+    if c5.button("Launch QGC", use_container_width=True):
+        res = client.launch_dvd_qgc() or {}
+        st.info(res.get("message") or res.get("detail") or "QGC requested")
+    if c6.button("Wire UDP Links", use_container_width=True):
+        res = client.wire_dvd_telemetry() or {}
+        st.success(f"Telemetry wired: {res.get('status', 'ok')}")
+
+    st.subheader("Execute Live DVD Attack Scenario")
+    a1, a2 = st.columns([3, 1])
+    with a1:
+        atk = st.selectbox(
+            "DVD Attack Scenario",
+            ["dvd-mode-injection", "dvd-rth-override", "dvd-param-tamper", "dvd-gps-spoof"],
+            key="dvd_lab_attack",
+        )
+    with a2:
+        st.markdown("<div style='height:26px'></div>", unsafe_allow_html=True)
+        if st.button("Launch Attack", key="dvd_lab_launch", use_container_width=True):
+            res = client.run_dvd_attack(atk) or {}
+            if res.get("status") == "executed":
+                st.warning(f"Attack `{atk}` executed on `{res.get('target')}` -> expect `{res.get('expected_rule')}` in SOC Center")
+            else:
+                st.error(res.get("detail", "Attack failed"))
+
+
+# ---------------------------------------------------------------------------
 # App entry
 # ---------------------------------------------------------------------------
 
 PAGES = {
     "Live Operations": render_live_operations_page,
+    "SOC Center": render_soc_center_page,
+    "DVD Ports & Lab": render_dvd_ports_page,
     "Replay / Demo": render_replay_page,
     "Benchmark": render_benchmark_page,
 }
@@ -1961,12 +2358,36 @@ def main() -> None:
     page = st.sidebar.radio("Navigation", list(PAGES.keys()))
     
     st.sidebar.markdown("---")
-    st.sidebar.markdown("**Mode:** " + ("LIVE" if page == "Live Operations" else ("REPLAY" if page == "Replay / Demo" else "BENCHMARK")))
-    
-    if page == "Live Operations":
+    mode_labels = {
+        "Live Operations": "LIVE",
+        "SOC Center": "SOC",
+        "DVD Ports & Lab": "DVD LAB",
+        "Replay / Demo": "REPLAY",
+        "Benchmark": "BENCHMARK",
+    }
+    st.sidebar.markdown("**Mode:** " + mode_labels.get(page, "LIVE"))
+
+    if page in ("Live Operations", "SOC Center", "DVD Ports & Lab"):
         st.sidebar.markdown("---")
         st.sidebar.markdown(f"<span style='color:#6e7681;font-size:0.7rem;'>API: {API_BASE}</span>", unsafe_allow_html=True)
         st.sidebar.markdown(f"<span style='color:#6e7681;font-size:0.7rem;'>Poll: {POLL_INTERVAL}s</span>", unsafe_allow_html=True)
+
+    with st.sidebar.expander("🔌 DVD Serving Ports", expanded=False):
+        st.markdown(
+            "**Simulator:** `:8000`  \n"
+            "**Gazebo 3D:** `:8080`  \n"
+            "**Companion UI:** `:3000`  \n"
+            "**MAVLink TCP:** `:5760`  \n"
+            "**FC SITL TCP:** `:5762`  \n"
+            "**IDS UDP Tap:** `:14550`  \n"
+            "**GCS MAVProxy:** `:14551`  \n"
+            "**QGroundControl:** `:14555`  \n"
+            "**Comp MAVLink:** `:14540`  \n"
+            "**MAVROS UDP:** `:14560`  \n"
+            "**RTSP Camera:** `:554`  \n"
+            "**Comp SSH:** `:2223`  \n"
+            "**Asterix UDP:** `:45454`"
+        )
     
     # Diagnostics expander (collapsed by default)
     with st.sidebar.expander("📊 System Diagnostics", expanded=False):

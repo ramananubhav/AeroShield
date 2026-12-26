@@ -23,12 +23,21 @@ class Config:
         
         self.config_path = config_path
         self._config = self._load()
+        self._dvd_config = self._load_dvd()
     
     def _load(self) -> dict:
         """Load configuration from YAML file."""
         if os.path.exists(self.config_path):
             with open(self.config_path, 'r') as f:
                 return yaml.safe_load(f)
+        return {}
+
+    def _load_dvd(self) -> dict:
+        """Load Damn Vulnerable Drone serving ports configuration."""
+        dvd_path = os.path.join(os.path.dirname(self.config_path), "dvd.yaml")
+        if os.path.exists(dvd_path):
+            with open(dvd_path, 'r') as f:
+                return yaml.safe_load(f) or {}
         return {}
     
     def get(self, *keys, default=None) -> Any:
@@ -68,6 +77,10 @@ class Config:
     @property
     def alerting(self) -> dict:
         return self.get("alerting", default={})
+
+    @property
+    def dvd(self) -> dict:
+        return self._dvd_config
 
 
 # Global config instance

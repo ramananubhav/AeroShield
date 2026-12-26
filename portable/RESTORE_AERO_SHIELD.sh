@@ -2,7 +2,13 @@
 set -e
 
 BASE="$(cd "$(dirname "$0")/.." && pwd)"
-PROJECT="$BASE/aero-shield"
+if [ -f "$BASE/main.py" ]; then
+    PROJECT="$BASE"
+    ARDUPILOT_DIR="$(cd "$BASE/.." && pwd)/ardupilot"
+else
+    PROJECT="$BASE/aero-shield"
+    ARDUPILOT_DIR="$BASE/ardupilot"
+fi
 
 echo "=============================================="
 echo " AERO-SHIELD PORTABLE RESTORE"
@@ -52,4 +58,4 @@ echo "  python -m pytest tests/ -q"
 
 echo
 echo "ArduPilot source:"
-echo "$BASE/ardupilot"
+echo "$ARDUPILOT_DIR"

@@ -3,11 +3,16 @@
 # DESCRIPTION: FastAPI entry point
 # ============================================
 
-from fastapi import FastAPI
+from pathlib import Path
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
 
 from src.api.routes import router, set_service
+from src.api.dvd_proxy import proxy_router
 from src.core.ids_service import IDSService
 
 
@@ -26,6 +31,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="AERO-SHIELD IDS", version="1.0.0", lifespan=lifespan)
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -34,7 +40,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def add_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/assets/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+    elif path == "/":
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
 app.include_router(router)
+app.include_router(proxy_router)
 
 
 @app.get("/health")
@@ -43,6 +61,21 @@ async def health():
     return {"status": "healthy", "service": "AERO-SHIELD IDS"}
 
 
+_FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+if (_FRONTEND_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=str(_FRONTEND_DIST / "assets")), name="frontend-assets")
+
+
+@app.get("/", include_in_schema=False)
+async def serve_react_index():
+    """Serve built React SOC UI if frontend/dist exists, else API status."""
+    index_html = _FRONTEND_DIST / "index.html"
+    if index_html.is_file():
+        return FileResponse(str(index_html))
+    return {"service": "AERO-SHIELD IDS", "status": "ok", "docs": "/docs"}
+
+
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=5000)
+    uvicorn.run(app, host="0.0.0.0", port=5001)

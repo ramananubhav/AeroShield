@@ -34,6 +34,7 @@ class CyberPhysicalDetector:
         self.max_cyber_physical_age = self.config.get("max_cyber_physical_age", 5.0)
 
         self.feature_extractor = FeatureExtractor()
+        self._flat_attitude_streak = 0
     
     def check(self, event: UAVEvent, state: UAVState) -> List[DetectionResult]:
         """Run all cyber-physical consistency checks."""
@@ -46,33 +47,40 @@ class CyberPhysicalDetector:
             gps_speed = features.get("speed_horizontal", 0)
             # If GPS shows high speed but attitude doesn't show corresponding motion
             if gps_speed > self.gps_imu_threshold and features.get("position_speed", 0) >= 5.0:
-                # Check if pitch/roll would correspond to this speed
+                # Check if pitch or roll reflects this horizontal motion
                 pitch = abs(state.last_attitude.get("pitch", 0))
                 roll = abs(state.last_attitude.get("roll", 0))
-                
+                tilt = max(pitch, roll)
+
                 # At high speed, we expect some attitude change
                 expected_pitch = math.degrees(math.atan2(gps_speed, 100))  # rough estimate
-                
-                if pitch < expected_pitch * 0.1:  # Very little attitude change
-                    results.append(DetectionResult(
-                        rule_id="R009",
-                        detector="cyber_physical",
-                        category="NAVIGATION",
-                        confidence=0.85,
-                        description=f"GPS/IMU disagreement: GPS speed {gps_speed:.1f} m/s "
-                                   f"but IMU pitch only {pitch:.1f}°",
-                        indicators=[
-                            f"GPS horizontal speed: {gps_speed:.1f} m/s",
-                            f"IMU pitch: {pitch:.1f}°",
-                            f"IMU roll: {roll:.1f}°",
-                            f"Expected pitch: ~{expected_pitch:.1f}°",
-                        ],
-                        evidence={
-                            "gps_speed": gps_speed,
-                            "pitch": pitch,
-                            "roll": roll,
-                        },
-                    ))
+
+                if tilt < expected_pitch * 0.1:  # Very little attitude change
+                    self._flat_attitude_streak += 1
+                    if self._flat_attitude_streak >= 3:
+                        results.append(DetectionResult(
+                            rule_id="R009",
+                            detector="cyber_physical",
+                            category="NAVIGATION",
+                            confidence=0.85,
+                            description=f"GPS/IMU disagreement: GPS speed {gps_speed:.1f} m/s "
+                                       f"but IMU pitch only {pitch:.1f}°",
+                            indicators=[
+                                f"GPS horizontal speed: {gps_speed:.1f} m/s",
+                                f"IMU pitch: {pitch:.1f}°",
+                                f"IMU roll: {roll:.1f}°",
+                                f"Expected pitch: ~{expected_pitch:.1f}°",
+                            ],
+                            evidence={
+                                "gps_speed": gps_speed,
+                                "pitch": pitch,
+                                "roll": roll,
+                            },
+                        ))
+                else:
+                    self._flat_attitude_streak = 0
+            else:
+                self._flat_attitude_streak = 0
         
         # R009: GPS vs velocity cross-check
         if features.get("position_speed") and state.last_velocity:
@@ -216,3 +224,4 @@ class CyberPhysicalDetector:
     def reset(self):
         """Reset cyber-physical detector state."""
         self.feature_extractor.reset()
+        self._flat_attitude_streak = 0

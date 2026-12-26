@@ -166,8 +166,11 @@ class IDSEngine:
                 alert = self.fusion.create_alert([rule_detection], flight_phase)
 
                 if alert:
-                    # Set detection latency
-                    alert.detection_latency_ms = 0.0
+                    # Measure wall-clock pipeline processing latency (ms)
+                    alert.detection_latency_ms = (
+                        round((time.perf_counter_ns() - t_start) / 1_000_000.0, 3)
+                        if timing_on else 0.0
+                    )
 
                     # Generate alert
                     alert = self.alert_generator.generate(alert)

@@ -266,12 +266,27 @@ def run_live_api(connection_string: str = None):
     service = IDSService()
     set_service(service)
 
-    # Start live monitoring if connection string provided
-    conn = connection_string or config.get("ingestion", "mavlink", "connection", default="udp:127.0.0.1:14550")
+    # Start live monitoring if connection string provided (defaults to DVD tap)
+    default_conn = config.dvd.get("default_ids_connection") or config.get(
+        "ingestion", "mavlink", "connection", default="udp:0.0.0.0:14550"
+    )
+    conn = connection_string or default_conn
     print(f"  Starting live monitoring on: {conn}")
     result = service.start_monitoring(conn)
     print(f"  Status: {result['status']}")
+    wire_res = service.wire_dvd_telemetry()
+    print(f"  DVD feed wired: {wire_res.get('status')}")
+    mp_res = service.start_mavproxy_tap(launch_container_mavproxy=False)
+    print(f"  MAVProxy telemetry tap: udp:0.0.0.0:14552 (native mavlink-routerd active)")
     print()
+
+    # Print wired DVD serving ports if configured
+    dvd_ports = config.dvd.get("ports") or []
+    if dvd_ports:
+        print("  Damn Vulnerable Drone (DVD) serving ports:")
+        for p in dvd_ports:
+            print(f"    {p['proto']:<4} :{p['port']:<5}  {p['service']} ({p['target']})")
+        print()
 
     # Start FastAPI
     print("  API endpoints:")
@@ -284,17 +299,18 @@ def run_live_api(connection_string: str = None):
     print("    POST /api/ids/start")
     print("    POST /api/ids/stop")
     print()
-    print("  Dashboard: http://localhost:8501")
-    print("  API docs:  http://localhost:5000/docs")
+    print("  Web UI:    http://localhost:5001")
+    print("  API docs:  http://localhost:5001/docs")
     print()
     print("  Press Ctrl+C to stop")
     print()
 
     try:
-        uvicorn.run("src.main:app", host="0.0.0.0", port=5000, reload=False)
+        uvicorn.run("src.main:app", host="0.0.0.0", port=5001, reload=False)
     except KeyboardInterrupt:
         print("\n  Stopping...")
     finally:
+        service.stop_mavproxy_tap()
         service.stop_monitoring()
         print("  Disconnected")
 

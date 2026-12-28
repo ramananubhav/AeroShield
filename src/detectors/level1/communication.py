@@ -49,8 +49,13 @@ class CommunicationDetector:
         # Update counters
         self.message_counts[event.message_type] += 1
 
+        # S2-01 direction scoping for R004: unknown-sysid/compid is a vehicle
+        # identity check. Transport-proven UPSTREAM events originate from the
+        # GCS ingress socket, never trusted by sysid alone.
+        is_uplink = getattr(event, "direction", "UNKNOWN") == "UPSTREAM"
+
         # R004: Unknown system ID
-        if event.system_id not in self.known_system_ids:
+        if not is_uplink and event.system_id not in self.known_system_ids:
             results.append(DetectionResult(
                 rule_id="R004",
                 detector="communication",
@@ -62,7 +67,7 @@ class CommunicationDetector:
             ))
 
         # R004: Unknown component ID
-        if event.component_id not in self.known_component_ids:
+        if not is_uplink and event.component_id not in self.known_component_ids:
             results.append(DetectionResult(
                 rule_id="R004",
                 detector="communication",
@@ -79,7 +84,9 @@ class CommunicationDetector:
             self.rate_window.popleft()
 
         if len(self.rate_window) > self.max_message_rate:
-            # Single alert per burst episode (until rate recovers)
+            # Single alert per burst episode (until rate recovers).
+            # Floor confidence at 0.55 so an initial threshold breach is not
+            # dropped by alerting.min_confidence (0.5) while rate_alarm_active latches.
             if not self.rate_alarm_active:
                 self.rate_alarm_active = True
                 rate = len(self.rate_window)
@@ -87,7 +94,7 @@ class CommunicationDetector:
                     rule_id="R005",
                     detector="communication",
                     category="COMMUNICATION",
-                    confidence=min(rate / self.max_message_rate * 0.3, 1.0),
+                    confidence=min(max(0.55, rate / self.max_message_rate * 0.5), 1.0),
                     description=f"Message rate anomaly: {rate} msgs in last 1s "
                                f"(max {self.max_message_rate} Hz)",
                     indicators=[f"{event.message_type}: {rate} Hz"],

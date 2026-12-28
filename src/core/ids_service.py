@@ -37,7 +37,16 @@ from src.core.wireshark_inspector import (
     encode_synthetic_packet,
     ensure_lua_dissector,
 )
+from src.core.dvd_solutions import get_dvd_solution_metadata
+from src.core.aswasth_gcs import AswasthGCSService
+from src.core.db import PlatformDB
+from src.assessment.scanner import VulnerabilityAssessmentService
+from src.flight import FlightLifecycleManager
+from src.forensics.evidence_store import ForensicEvidenceStore
+from src.incidents.manager import IncidentManager
+from src.ingestion.dvd_service_client import DVDServiceClient
 from src.ingestion.mavlink_listener import MAVLinkListener
+from src.ingestion.tshark_stream import TSharkLiveStream
 from src.alerting.forensic_capture import ForensicCapture
 from src.api.schemas import EventIngestRequest, event_from_request
 from src.scenarios.benign_scenarios import NormalFlight
@@ -210,6 +219,19 @@ class IDSService:
         self.source_ip_stats: Dict[str, dict] = {}
         self.mavproxy_tap = None
         self.wireshark = WiresharkMavlinkInspector()
+        self.dvd_client = DVDServiceClient()
+        self.gcs = AswasthGCSService()
+        self.db = PlatformDB()
+        self.assessment = VulnerabilityAssessmentService(self.db)
+        self.incidents_mgr = IncidentManager(self.db)
+        self.forensics = ForensicEvidenceStore(self.db)
+        self.flight_lifecycle = FlightLifecycleManager(self.db, drone_id="UAV-01")
+        self.auto_forensics_on_live = True
+        self.tshark_stream: Optional[TSharkLiveStream] = None
+        self.realtime_logs: deque = deque(maxlen=500)
+        self.realtime_alert_logs: deque = deque(maxlen=250)
+        self._realtime_log_seq: int = 0
+        self._tshark_tap_raw_pending: Optional[bytes] = None
         self._state_version: int = 0
         self._alert_version: int = 0
         self._incidents_cache: Optional[tuple] = None
@@ -220,6 +242,11 @@ class IDSService:
     def start_monitoring(self, connection_string: str, drone_id: str = "UAV-01",
                          restart: bool = False) -> dict:
         """Start monitoring a drone (listener -> canonical _process_event)."""
+        if self.tshark_stream and self.tshark_stream.is_running:
+            if not restart and self.connection_string == connection_string:
+                return {"status": "already_running", "connection": self.connection_string}
+            self.stop_tshark_capture()
+
         if self.is_running:
             if not restart:
                 return {"status": "already_running", "connection": self.connection_string}
@@ -251,6 +278,8 @@ class IDSService:
 
     def stop_monitoring(self, drone_id: str = "UAV-01") -> dict:
         """Stop monitoring."""
+        if self.tshark_stream and self.tshark_stream.is_running:
+            self.tshark_stream.stop()
         if self.listener:
             self.listener.stop()
 
@@ -261,17 +290,107 @@ class IDSService:
 
         return {"status": "stopped", "alerts_generated": len(self.alerts)}
 
+    def start_tshark_capture(self, drone_id: str = "UAV-01", prefer_bridge: bool = True) -> dict:
+        """Start live wire-level Wireshark/TShark IDS capture against independent DVD."""
+        if self.listener and getattr(self.listener, "connected", False):
+            self.listener.stop()
+        if self.mavproxy_tap is not None and self.mavproxy_tap.is_running:
+            self.mavproxy_tap.stop()
+
+        net_info = self.dvd_client.discover_network(force=True)
+        bridge_iface = net_info.get("bridge_interface")
+        docker_image = net_info.get("capture_image")
+        bridge_ip = net_info.get("gateway") or "10.13.0.1"
+
+        if self.tshark_stream and self.tshark_stream.is_running:
+            self.tshark_stream.stop()
+
+        def _on_wire(ts, sip, sport, raw, mtype, sid, cid):
+            self._tshark_tap_raw_pending = raw
+            self.wireshark.record_packet(ts, sip, sport, 14550, raw, mtype, sid, cid)
+
+        def _on_tap(mtype, data, ts):
+            # Suppress idle flight-plot flooding; only record sensor waveforms during an active flight session.
+            if not self.flight_lifecycle.is_session_active():
+                self._tshark_tap_raw_pending = None
+                return
+            tap = self.get_mavproxy_tap()
+            raw = self._tshark_tap_raw_pending
+            self._tshark_tap_raw_pending = None
+            tap.ingest_normalized(mtype, data, timestamp=ts, raw_mav=raw)
+
+        self.tshark_stream = TSharkLiveStream(
+            drone_id=drone_id,
+            bridge_iface=bridge_iface,
+            docker_image=docker_image,
+            bridge_ip=bridge_ip,
+            on_event=self._process_event,
+            on_wire_packet=_on_wire,
+            on_tap_message=_on_tap,
+            on_telemetry_only=self._record_wire_only_log,
+        )
+        if self.forensic_capture is None:
+            self.forensic_capture = ForensicCapture(f"run_{int(time.time())}")
+
+        status = self.tshark_stream.start(prefer_bridge=prefer_bridge)
+        if status.get("is_running"):
+            self.is_running = True
+            self.listener_start_time = time.time()
+            self.connection_string = (
+                f"tshark://{status['bridge_interface']}"
+                if status.get("mode") == "docker-bridge"
+                else f"tshark://udp:{','.join(str(p) for p in status.get('bound_udp_ports', []))}"
+            )
+            self._dvd_status_cache = None
+        return status
+
+    def stop_tshark_capture(self) -> dict:
+        """Stop live wire-level TShark capture."""
+        if not self.tshark_stream:
+            return {"is_running": False, "mode": "stopped"}
+        res = self.tshark_stream.stop()
+        if not (self.listener and getattr(self.listener, "connected", False)):
+            self.is_running = False
+        return res
+
+    def get_capture_status(self) -> dict:
+        """Return live TShark capture and independent DVD network discovery status."""
+        if self.tshark_stream:
+            cap = self.tshark_stream.get_status()
+        else:
+            cap = {
+                "is_running": False,
+                "mode": "stopped",
+                "bridge_interface": None,
+                "docker_image": None,
+                "bound_udp_ports": [],
+                "packets_captured": 0,
+                "frames_dissected": 0,
+                "frames_deduped": 0,
+                "events_emitted": 0,
+                "dissect_rate_pps": 0.0,
+                "proto_counts": {},
+                "last_packet_time": None,
+                "last_error": None,
+            }
+        cap["active_source"] = self.connection_string
+        cap["dvd_network"] = self.dvd_client.discover_network()
+        return cap
+
     def get_status(self, drone_id: str = "UAV-01") -> dict:
         """Get monitoring status (canonical flight phase)."""
         listener_stats = self.listener.get_stats() if self.listener else {}
+        capture_stats = self.get_capture_status()
+        active = self.is_running or bool(capture_stats.get("is_running"))
 
         return {
-            "is_running": self.is_running,
+            "is_running": active,
             "drone_id": drone_id,
             "message_count": self.message_count,
             "alert_count": len(self.alerts),
             "flight_state": self.engine.level3.get_flight_phase(),
             "listener_stats": listener_stats,
+            "capture": capture_stats,
             "telemetry": self.get_telemetry(),
             "listener_uptime": self.get_listener_uptime(),
         }
@@ -291,12 +410,15 @@ class IDSService:
         had no canonical equivalent and is intentionally not fabricated.
         """
         current = float(self.engine.fusion.current_risk)
+        explanation = self.engine.fusion.get_explanation()
         return {
             "drone_id": drone_id,
             "score": round(current, 1),
             "level": self.engine.fusion._get_risk_level(current),
             "recommendation": "",
             "source": "RiskFusionEngine",
+            "formula_version": explanation.get("formula_version", "2.0"),
+            "explanation": explanation,
             "total_alerts": len(self.alerts),
         }
 
@@ -391,11 +513,20 @@ class IDSService:
         # Update telemetry tracker
         self._update_telemetry(event)
 
-        # Resolve packet source IP/port from MAVLink listener metadata
+        # Resolve packet source IP/port from TShark / MAVLink listener metadata
         payload = event.raw_payload or {}
         src_ip = payload.get("_source_ip") or (getattr(self.listener, "last_source_ip", None) if self.listener else None) or "127.0.0.1"
         src_port = payload.get("_source_port") or (getattr(self.listener, "last_source_port", None) if self.listener else None) or 0
-        src_host = KNOWN_HOST_LABELS.get(str(src_ip), "external-host")
+        src_host = self.dvd_client.resolve_host_label(str(src_ip)) or KNOWN_HOST_LABELS.get(str(src_ip), "external-host")
+
+        # Event-driven Flight Lifecycle transition & gated telemetry collection
+        # (Security detection below remains 100% active even while IDLE.)
+        active_flight_sid = self.flight_lifecycle.on_event(
+            event,
+            self.telemetry,
+            source_ip=str(src_ip),
+            now=event.timestamp,
+        )
 
         with self._lock:
             ip_rec = self.source_ip_stats.get(src_ip)
@@ -458,7 +589,8 @@ class IDSService:
             "raw_payload": clean_payload,
         }
 
-        if self.listener is None or not getattr(self.listener, "connected", False):
+        tshark_active = bool(self.tshark_stream and self.tshark_stream.is_running and payload.get("_via") == "tshark")
+        if not tshark_active and (self.listener is None or not getattr(self.listener, "connected", False)):
             raw_pkt, mtype_pkt = encode_synthetic_packet(event_snapshot)
             self.wireshark.record_packet(
                 now_wall,
@@ -475,6 +607,7 @@ class IDSService:
             alert.supporting_data["source_ip"] = str(src_ip)
             alert.supporting_data["source_port"] = int(src_port or 0)
             alert.supporting_data["source_host"] = src_host
+            alert.supporting_data["flight_session_id"] = active_flight_sid
             src_label = f"Source IP: {src_ip}:{src_port} ({src_host})" if src_port else f"Source IP: {src_ip} ({src_host})"
             if src_label not in alert.indicators:
                 alert.indicators = ([src_label] + list(alert.indicators))[:10]
@@ -491,10 +624,56 @@ class IDSService:
                 "reason_codes": list(ev.reason_codes) if ev else [],
                 "supporting_features": dict(ev.supporting_features) if ev else {},
                 "detector_evidence": dict(ev.evidence) if ev else {},
+                "flight_session_id": active_flight_sid,
             }
 
             if self.forensic_capture:
                 self.forensic_capture.capture_alert(alert)
+            ev_id: Optional[str] = None
+            if self.is_running and self.auto_forensics_on_live:
+                try:
+                    ev_rec = self.forensics.record_evidence(
+                        artifact_type="ALERT",
+                        source=f"ids:{alert.rule_id}",
+                        summary=f"[{alert.severity}] {alert.rule_id}: {alert.description[:140]}",
+                        payload={
+                            "alert_id": alert.alert_id,
+                            "rule_id": alert.rule_id,
+                            "category": alert.category,
+                            "severity": alert.severity,
+                            "confidence": alert.confidence,
+                            "description": alert.description,
+                            "supporting_data": alert.supporting_data,
+                            "reason_codes": list(ev.reason_codes) if ev else [],
+                            "flight_session_id": active_flight_sid,
+                        },
+                        provenance={
+                            "src_ip": str(src_ip),
+                            "src_port": int(src_port or 0),
+                            "src_host": src_host,
+                            "drone_id": alert.drone_id,
+                            "flight_session_id": active_flight_sid,
+                            "collector": "IDSService",
+                        },
+                        actor="ids-engine",
+                        actor_role="system",
+                        write_vault_file=False,
+                        flight_session_id=active_flight_sid,
+                    )
+                    ev_id = ev_rec.get("evidence_id")
+                except Exception as exc:
+                    logger.warning("Failed to persist alert evidence in forensics vault: %s", exc)
+            try:
+                self.flight_lifecycle.record_security_alert(
+                    alert,
+                    source_ip=str(src_ip),
+                    risk_score=float(alert.supporting_data.get("risk_score") or 0.0),
+                    evidence_id=ev_id,
+                    system_id=event.system_id,
+                    telemetry=event_snapshot if active_flight_sid else None,
+                )
+            except Exception as exc:
+                logger.warning("Failed to record lifecycle security alert: %s", exc)
             self.alerts.append(alert)
             self._alert_version += 1
             self.alert_triage.setdefault(
@@ -514,20 +693,181 @@ class IDSService:
                     self.alert_forensics.pop(old_a.alert_id, None)
                     self.acknowledged_alerts.discard(old_a.alert_id)
 
+        self._append_realtime_log(event, payload, str(src_ip), int(src_port or 0), src_host, alerts)
         return alerts
+
+    @staticmethod
+    def _format_log_summary(event: UAVEvent, payload: dict) -> str:
+        etype = event.event_type or event.message_type or "UNKNOWN"
+        if etype == "HEARTBEAT":
+            return f"mode={event.flight_mode} armed={bool(event.armed)}"
+        if etype == "GPS_POSITION" and event.position:
+            lat = event.position.get("lat", 0.0)
+            lon = event.position.get("lon", 0.0)
+            alt = event.position.get("alt", 0.0)
+            return f"lat={lat:.5f} lon={lon:.5f} alt={alt:.1f}m"
+        if etype == "GPS_QUALITY" and event.gps_quality:
+            gq = event.gps_quality
+            return f"fix={gq.get('fix_type', 0)} sats={gq.get('satellites', 0)} hdop={gq.get('hdop', 0)}"
+        if etype == "BATTERY" and event.battery:
+            b = event.battery
+            return f"V={b.get('voltage', 0):.2f}V rem={b.get('remaining', 0)}%"
+        if etype == "ATTITUDE" and event.attitude:
+            a = event.attitude
+            return f"roll={a.get('roll', 0):.2f} pitch={a.get('pitch', 0):.2f} yaw={a.get('yaw', 0):.2f}"
+        if etype == "VFR_HUD":
+            return f"gs={payload.get('groundspeed', 0):.1f}m/s alt={payload.get('alt', 0):.1f}m thr={payload.get('throttle', 0)}%"
+        if etype in ("COMMAND", "COMMAND_ACK") and event.command:
+            return f"cmd={event.command.get('command', 0)} p1={event.command.get('param1', event.command.get('result', ''))}"
+        if etype in ("PARAM_VALUE", "PARAM_SET"):
+            return f"{payload.get('param_name', '?')}={payload.get('param_value', '')}"
+        if etype == "MISSION_ITEM" and event.position:
+            return f"wp#{payload.get('waypoint_seq', 0)} ({event.position.get('lat', 0):.5f}, {event.position.get('lon', 0):.5f})"
+        if etype == "STATUSTEXT":
+            return str(payload.get("text") or "")[:96]
+        return f"msg={event.message_type or etype}"
+
+    def _append_realtime_log(
+        self,
+        event: UAVEvent,
+        payload: dict,
+        src_ip: str,
+        src_port: int,
+        src_host: str,
+        alerts: List[SecurityAlert],
+    ) -> None:
+        alert_ids = [a.alert_id for a in alerts]
+        rule_ids = [a.rule_id for a in alerts]
+        highest_sev = None
+        if alerts:
+            highest_sev = max(alerts, key=lambda a: SEVERITY_RANK.get(a.severity, 0)).severity
+        clean_fields = {
+            k: v for k, v in payload.items()
+            if not str(k).startswith("_")
+        }
+        with self._lock:
+            self._realtime_log_seq += 1
+            entry = {
+                "seq": self._realtime_log_seq,
+                "ts": event.timestamp,
+                "source": event.source,
+                "src_ip": src_ip,
+                "src_port": src_port,
+                "dst_ip": str(payload.get("_dst_ip") or "10.13.0.1"),
+                "dst_port": int(payload.get("_dst_port") or 14550),
+                "src_host": src_host,
+                "proto": str(payload.get("_proto") or "UDP"),
+                "magic": str(payload.get("_magic") or "0xfd"),
+                "msgid": payload.get("_msgid"),
+                "msg_seq": payload.get("_seq"),
+                "raw_len": int(payload.get("_raw_len") or 0),
+                "sysid": int(event.system_id or 0),
+                "compid": int(event.component_id or 0),
+                "msg_type": event.message_type or event.event_type,
+                "event_type": event.event_type,
+                "summary": self._format_log_summary(event, payload),
+                "alert_ids": alert_ids,
+                "alert_rule_ids": rule_ids,
+                "highest_severity": highest_sev,
+                "fields": clean_fields,
+            }
+            self.realtime_logs.append(entry)
+            if rule_ids:
+                self.realtime_alert_logs.append(entry)
+
+    def _record_wire_only_log(self, meta: dict) -> None:
+        """Append non-event TShark MAVLink packets (e.g. RAW_IMU, SCALED_PRESSURE) to realtime logs."""
+        src_ip = str(meta.get("src_ip") or "127.0.0.1")
+        src_host = self.dvd_client.resolve_host_label(src_ip) or KNOWN_HOST_LABELS.get(src_ip, "external-host")
+        with self._lock:
+            self._realtime_log_seq += 1
+            self._state_version += 1
+            self.realtime_logs.append({
+                "seq": self._realtime_log_seq,
+                "ts": float(meta.get("timestamp") or time.time()),
+                "source": "TShark-MAVLink",
+                "src_ip": src_ip,
+                "src_port": int(meta.get("src_port") or 0),
+                "dst_ip": str(meta.get("dst_ip") or "10.13.0.1"),
+                "dst_port": int(meta.get("dst_port") or 0),
+                "src_host": src_host,
+                "proto": str(meta.get("proto") or "UDP"),
+                "magic": str(meta.get("magic") or "0xfd"),
+                "msgid": meta.get("msgid"),
+                "msg_seq": meta.get("seq"),
+                "raw_len": int(meta.get("raw_len") or 0),
+                "sysid": int(meta.get("sysid") or 0),
+                "compid": int(meta.get("compid") or 0),
+                "msg_type": str(meta.get("msg_type") or "UNKNOWN"),
+                "event_type": str(meta.get("msg_type") or "TELEMETRY"),
+                "summary": f"{meta.get('proto', 'UDP')} {meta.get('msg_type')} ({meta.get('raw_len', 0)}B)",
+                "alert_ids": [],
+                "alert_rule_ids": [],
+                "highest_severity": None,
+                "fields": dict(meta.get("tshark_fields") or {}),
+            })
+
+    def get_realtime_logs(
+        self,
+        limit: int = 120,
+        msg_type: Optional[str] = None,
+        src_ip: Optional[str] = None,
+        alerts_only: bool = False,
+        since_seq: int = 0,
+    ) -> dict:
+        """Query the bounded realtime telemetry & TShark log ring buffer."""
+        with self._lock:
+            items = list(self.realtime_alert_logs) if alerts_only else list(self.realtime_logs)
+        if since_seq > 0:
+            items = [x for x in items if x["seq"] > since_seq]
+        if msg_type:
+            mt = msg_type.strip().upper()
+            items = [x for x in items if (x.get("msg_type") or "").upper() == mt]
+        if src_ip:
+            si = src_ip.strip()
+            items = [x for x in items if x.get("src_ip") == si or x.get("dst_ip") == si]
+        lim = max(1, min(int(limit), 500))
+        sliced = items[-lim:]
+        return {
+            "logs": sliced,
+            "total": len(items),
+            "latest_seq": self._realtime_log_seq,
+        }
+
+    def export_realtime_logs(self, fmt: str = "jsonl", **filters) -> tuple[str, str]:
+        """Export realtime telemetry logs as JSONL or CSV."""
+        rows = self.get_realtime_logs(limit=500, **filters)["logs"]
+        if (fmt or "jsonl").lower() == "csv":
+            buf = io.StringIO()
+            cols = [
+                "seq", "ts", "proto", "src_ip", "src_port", "src_host",
+                "dst_ip", "dst_port", "sysid", "compid", "msgid", "msg_type",
+                "raw_len", "alert_rule_ids", "highest_severity", "summary",
+            ]
+            writer = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+            writer.writeheader()
+            for r in rows:
+                row_copy = dict(r)
+                row_copy["alert_rule_ids"] = "|".join(r.get("alert_rule_ids") or [])
+                writer.writerow(row_copy)
+            return buf.getvalue(), "text/csv"
+
+        import json as _json
+        return "\n".join(_json.dumps(r) for r in rows), "application/x-ndjson"
 
     def _update_telemetry(self, event: UAVEvent) -> None:
         """Update telemetry tracker from a live event."""
         t = self.telemetry
         t["last_event_time"] = event.timestamp
 
-        if event.system_id:
+        is_non_fc_hb = event.event_type == "HEARTBEAT" and event.component_id not in (None, 0, 1)
+        if event.system_id and not is_non_fc_hb:
             t["system_id"] = event.system_id
-        if event.component_id:
+        if event.component_id and not is_non_fc_hb:
             t["component_id"] = event.component_id
-        if event.event_type == "HEARTBEAT" and event.flight_mode:
+        if event.event_type == "HEARTBEAT" and not is_non_fc_hb and event.flight_mode:
             t["flight_mode"] = event.flight_mode
-        if event.event_type == "HEARTBEAT" and event.armed is not None:
+        if event.event_type == "HEARTBEAT" and not is_non_fc_hb and event.armed is not None:
             t["armed"] = event.armed
         payload = event.raw_payload or {}
         # Only the fused vehicle position (GLOBAL_POSITION_INT -> GPS_POSITION)
@@ -570,10 +910,10 @@ class IDSService:
         # MISSION_CURRENT (-> MISSION_STATE) actually reports the mission state.
         if event.event_type == "MISSION_STATE" and event.mission_state:
             t["mission_state"] = event.mission_state
-            seq = event.mission_state[2:] if event.mission_state.startswith("WP") else ""
+            seq = event.mission_state[2:].lstrip("_") if event.mission_state.startswith("WP") else ""
             if seq.isdigit():
                 t["current_waypoint"] = int(seq)
-        if event.event_type == "HEARTBEAT":
+        if event.event_type == "HEARTBEAT" and not is_non_fc_hb:
             t["last_heartbeat_time"] = event.timestamp
 
     def _buffer_event(self, event: UAVEvent, source_ip: str = "127.0.0.1",
@@ -609,6 +949,8 @@ class IDSService:
         """Return current telemetry snapshot."""
         snapshot = dict(self.telemetry)
         home = getattr(self.listener, "home_position", None) if self.listener else None
+        if not home and self.tshark_stream:
+            home = self.tshark_stream.home_position
         if home:
             snapshot["home"] = dict(home)
         return snapshot
@@ -756,6 +1098,7 @@ class IDSService:
                         "alert_ids": [],
                         "latest_description": alert.description,
                         "source_ips": set(),
+                        "flight_session_id": (alert.supporting_data or {}).get("flight_session_id"),
                         "latest_source_ip": None,
                         "latest_source_port": None,
                         "latest_source_host": None,
@@ -1127,6 +1470,7 @@ class IDSService:
             "simulator_url": config.dvd.get("simulator_url", "http://127.0.0.1:8000"),
             "companion_url": config.dvd.get("companion_url", "http://127.0.0.1:3000"),
             "active_ids_source": self.connection_string,
+            "dvd_network": self.dvd_client.discover_network(),
         }
         self._dvd_status_cache = (now, result)
         return result
@@ -1167,9 +1511,17 @@ class IDSService:
             )
             time.sleep(0.35)
 
-    def _restore_sitl_faults(self, target_tcp: str = "tcp:127.0.0.1:5760") -> None:
+    def _restore_sitl_faults(self, target_tcp: str = "tcp:127.0.0.1:5760",
+                             clear_mission: bool = True) -> None:
         """Reset any injected SITL simulation fault parameters back to healthy defaults."""
         from pymavlink import mavutil
+
+        if clear_mission:
+            l3 = self.engine.level3
+            l3.in_deviation_episode = False
+            l3.episode_consistent_since = 0.0
+            l3.planned_waypoints.clear()
+            l3._mission_by_seq.clear()
 
         try:
             master, ok = self._open_fc_link(target_tcp)
@@ -1184,6 +1536,8 @@ class IDSService:
                 ]
                 for pname, val in defaults:
                     master.mav.param_set_send(1, 1, pname, val, mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
+                if clear_mission:
+                    master.waypoint_clear_all_send()
             master.close()
         except Exception:
             pass
@@ -1255,14 +1609,17 @@ class IDSService:
             return {"status": "error", "detail": str(exc)}
 
     def get_dvd_attacks(self) -> dict:
-        """Return catalog of all 14 DVD attack scenarios with live rule detection status."""
+        """Return catalog of all 14 DVD attack scenarios with live detection status and official DVD walkthrough refs."""
         alerts_by_rule: Dict[str, List[SecurityAlert]] = {}
         for alert in self.alerts:
             alerts_by_rule.setdefault(alert.rule_id, []).append(alert)
 
+        sol_meta = get_dvd_solution_metadata()
         attacks = []
         for item in DVD_ATTACK_CATALOG:
             entry = dict(item)
+            if item["id"] in sol_meta:
+                entry.update(sol_meta[item["id"]])
             matched = alerts_by_rule.get(item["rule_id"], [])
             latest = matched[-1] if matched else None
             entry["detected"] = len(matched) > 0
@@ -1350,7 +1707,13 @@ class IDSService:
 
         expected_rule = catalog_entry["rule_id"]
         before_alerts = len([a for a in self.alerts if a.rule_id == expected_rule])
+        # Allow immediate repeat 1-by-1 execution without burst-cooldown suppression
+        self.engine.alert_suppression.pop(expected_rule, None)
         container = catalog_entry["container"]
+
+        if aid in ("dvd-gps-spoof-jump", "dvd-velocity-spoof", "dvd-climb-spoof", "dvd-rth-override", "dvd-mission-hijack"):
+            # Clear prior disabling faults (e.g. GPS jamming / low battery) so each scenario runs cleanly in any order
+            self._restore_sitl_faults(target_tcp=target_tcp, clear_mission=False)
 
         mav = mavutil.mavlink.MAVLink(None)
         mav.srcSystem = 1
@@ -1360,7 +1723,7 @@ class IDSService:
         transport_info: dict = {}
 
         if aid == "dvd-gps-spoof-jump":
-            # Apply real SITL GPS position glitch (~550m jump) so FC & Gazebo :8000 react visibly
+            # Matches DVD tampering/gps-spoofing.yaml (47.35661, 8.546193) + live SITL GPS glitch
             try:
                 master, ok = self._open_fc_link(target_tcp)
                 if ok:
@@ -1372,15 +1735,20 @@ class IDSService:
                 pass
             pkts = []
             for i in range(4):
-                boot_ms = self._next_boot_ms(0)
+                boot_ms = self._next_boot_ms(40)
+                pkts.append(mav.gps_raw_int_encode(
+                    time_usec=int(time.time() * 1e6), fix_type=3,
+                    lat=473566100 + i * 2500, lon=854619300, alt=1500000,
+                    eph=100, epv=100, vel=500, cog=0, satellites_visible=10,
+                ).pack(mav))
                 pkts.append(mav.global_position_int_encode(
                     time_boot_ms=boot_ms, lat=473566100 + i * 2500, lon=854619300,
                     alt=1500000, relative_alt=150000, vx=0, vy=0, vz=0, hdg=0,
                 ).pack(mav))
-            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.12)
+            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.06)
 
         elif aid == "dvd-velocity-spoof":
-            # Command aggressive lateral GUIDED velocity on FC so Gazebo 3D drone pitches & races sideways
+            # Matches DVD tampering/vfr-hud-spoofing.yaml + aggressive lateral GUIDED sprint on FC
             try:
                 master, ok = self._open_fc_link(target_tcp)
                 if ok:
@@ -1394,12 +1762,15 @@ class IDSService:
                 pass
             pkts = []
             for _ in range(3):
-                boot_ms = self._next_boot_ms(0)
+                boot_ms = self._next_boot_ms(40)
+                pkts.append(mav.vfr_hud_encode(
+                    airspeed=50.5, groundspeed=50.5, heading=90, throttle=85, alt=50.0, climb=0.0,
+                ).pack(mav))
                 pkts.append(mav.global_position_int_encode(
                     time_boot_ms=boot_ms, lat=lat_e7, lon=lon_e7,
                     alt=alt_mm, relative_alt=50000, vx=4200, vy=2800, vz=0, hdg=9000,
                 ).pack(mav))
-            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.1)
+            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.08)
 
         elif aid == "dvd-climb-spoof":
             # Command rapid vertical climb/descent on FC so Gazebo 3D drone visibly shoots upward
@@ -1472,7 +1843,7 @@ class IDSService:
             transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.12)
 
         elif aid == "dvd-battery-spoof":
-            # Drop actual FC SITL battery voltage to 6.2V so ArduCopter triggers battery failsafe on :8000
+            # Matches DVD tampering/battery-spoofing.yaml (BATTERY_STATUS 0% dead cells) + SYS_STATUS + SIM_BATT_VOLTAGE=6.2V
             try:
                 master, ok = self._open_fc_link(target_tcp)
                 if ok:
@@ -1480,13 +1851,16 @@ class IDSService:
                 master.close()
             except Exception:
                 pass
-            pkts = [
-                mav.sys_status_encode(
-                    0, 0, 0, 250, 6200, 1800, 12, 0, 0, 0, 0, 0, 0,
-                ).pack(mav)
-                for _ in range(3)
-            ]
-            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.1)
+            pkts = []
+            for _ in range(3):
+                pkts.append(mav.battery_status_encode(
+                    0, mavutil.mavlink.MAV_BATTERY_FUNCTION_ALL, mavutil.mavlink.MAV_BATTERY_TYPE_LIPO,
+                    300, [3000, 3000, 3000, 0, 0, 0, 0, 0, 0, 0], -1, 5000, 10000, 0,
+                ).pack(mav))
+                pkts.append(mav.sys_status_encode(
+                    0, 0, 0, 250, 6200, 1800, 0, 0, 0, 0, 0, 0, 0,
+                ).pack(mav))
+            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.08)
 
         elif aid == "dvd-rth-override":
             try:
@@ -1509,6 +1883,7 @@ class IDSService:
             transport_info = self._send_mavlink_from_container(container, [pkt, pkt], target_udp_host, target_udp_port, delay_s=0.1)
 
         elif aid == "dvd-cyber-physical-spoof":
+            # Induce real SITL GPS glitch + send high-rate position/velocity & flat-IMU mismatch (>10 m/s delta)
             try:
                 master, ok = self._open_fc_link(target_tcp)
                 if ok:
@@ -1518,19 +1893,19 @@ class IDSService:
                 pass
             pkts = []
             for i in range(4):
-                boot_ms = self._next_boot_ms(0)
+                boot_ms = self._next_boot_ms(40)
                 pkts.append(mav.attitude_encode(
                     time_boot_ms=boot_ms, roll=0.0, pitch=0.0, yaw=0.0,
                     rollspeed=0.0, pitchspeed=0.0, yawspeed=0.0,
                 ).pack(mav))
                 pkts.append(mav.global_position_int_encode(
                     time_boot_ms=boot_ms,
-                    lat=lat_e7 + i * 320,
+                    lat=lat_e7 + i * 2200,
                     lon=lon_e7,
                     alt=alt_mm, relative_alt=50000,
                     vx=150, vy=0, vz=0, hdg=0,
                 ).pack(mav))
-            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.2)
+            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.05)
 
         elif aid == "dvd-clock-replay":
             pkts = [
@@ -1546,7 +1921,7 @@ class IDSService:
             transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.1)
 
         elif aid == "dvd-gps-jamming":
-            # Actually disable GPS & drop satellites to 2 inside DVD ArduCopter SITL so :8000 enters GPS failsafe
+            # Matches DVD tampering/satellite-spoofing.yaml (satellites_visible=0, fix_type=1) + SITL GPS disable
             try:
                 master, ok = self._open_fc_link(target_tcp)
                 if ok:
@@ -1559,14 +1934,21 @@ class IDSService:
                 mav.gps_raw_int_encode(
                     time_usec=int(time.time() * 1e6), fix_type=1,
                     lat=lat_e7, lon=lon_e7, alt=alt_mm,
-                    eph=999, epv=999, vel=0, cog=0, satellites_visible=2,
+                    eph=999, epv=999, vel=0, cog=0, satellites_visible=0,
                 ).pack(mav)
                 for _ in range(3)
             ]
             transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.1)
 
         elif aid == "dvd-dos-gap":
-            # Freeze mavlink-routerd inside companion-computer (>1.45s link silence), emit post-gap GPS telemetry first, then resume
+            # Prime baseline telemetry if stream was idle, freeze mavlink-routerd >1.5s, inject post-gap telemetry, resume
+            if self.engine.level1.last_telemetry_time <= 0:
+                seed_pkt = mav.global_position_int_encode(
+                    time_boot_ms=self._next_boot_ms(40), lat=lat_e7, lon=lon_e7,
+                    alt=alt_mm, relative_alt=50000, vx=0, vy=0, vz=0, hdg=0,
+                ).pack(mav)
+                self._send_mavlink_from_container(container, [seed_pkt], target_udp_host, target_udp_port, delay_s=0.05)
+                time.sleep(0.1)
             stopped = False
             try:
                 subprocess.run(
@@ -1574,9 +1956,9 @@ class IDSService:
                     capture_output=True, timeout=5,
                 )
                 stopped = True
-                time.sleep(1.5)
+                time.sleep(1.6)
                 pkt = mav.global_position_int_encode(
-                    time_boot_ms=self._next_boot_ms(0), lat=lat_e7, lon=lon_e7,
+                    time_boot_ms=self._next_boot_ms(1600), lat=lat_e7, lon=lon_e7,
                     alt=alt_mm, relative_alt=50000, vx=0, vy=0, vz=0, hdg=0,
                 ).pack(mav)
                 self._send_mavlink_from_container(container, [pkt], target_udp_host, target_udp_port, delay_s=0.05)
@@ -1596,14 +1978,34 @@ class IDSService:
             wp0_lon_e7 = lon_e7
             wp1_lat_e7 = wp0_lat_e7 + 20000
             wp1_lon_e7 = wp0_lon_e7 + 20000
-            # Upload hijacked mission waypoints to live FC SITL & engage AUTO mode so Gazebo drone flies off-route
+            self.engine.level3.in_deviation_episode = False
+            self.engine.level3.episode_consistent_since = 0.0
+            # Upload hijacked waypoints via proper MAV_MISSION_REQUEST_INT handshake + engage AUTO
             try:
                 master, ok = self._open_fc_link(target_tcp)
                 if ok:
                     self._ensure_guided_flight(master)
-                    master.mav.mission_count_send(1, 1, 2)
-                    master.mav.mission_item_int_send(1, 1, 0, mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT, mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 1, 0, 0, 0, 0, wp0_lat_e7, wp0_lon_e7, 25.0)
-                    master.mav.mission_item_int_send(1, 1, 1, mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT, mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 0, 1, 0, 0, 0, 0, wp1_lat_e7, wp1_lon_e7, 25.0)
+                    fc_wps = [
+                        (lat_e7, lon_e7, 0.0),
+                        (wp0_lat_e7, wp0_lon_e7, 25.0),
+                        (wp1_lat_e7, wp1_lon_e7, 25.0),
+                    ]
+                    master.waypoint_clear_all_send()
+                    time.sleep(0.05)
+                    master.mav.mission_count_send(1, 1, len(fc_wps), 0)
+                    up_deadline = time.time() + 2.0
+                    while time.time() < up_deadline:
+                        req = master.recv_match(type=["MISSION_REQUEST_INT", "MISSION_REQUEST", "MISSION_ACK"], blocking=True, timeout=0.4)
+                        if req is None or req.get_type() == "MISSION_ACK":
+                            break
+                        seq_i = int(req.seq)
+                        if 0 <= seq_i < len(fc_wps):
+                            wlat, wlon, walt = fc_wps[seq_i]
+                            master.mav.mission_item_int_send(
+                                1, 1, seq_i, mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+                                mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, 1 if seq_i == 1 else 0, 1,
+                                0, 0, 0, 0, wlat, wlon, walt, 0,
+                            )
                     master.mav.set_mode_send(1, mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, mavutil.mavlink.COPTER_MODE_AUTO)
                 master.close()
             except Exception:
@@ -1612,36 +2014,36 @@ class IDSService:
                 mav.mission_item_int_encode(1, 1, 0, 3, 16, 0, 1, 0, 0, 0, 0, wp0_lat_e7, wp0_lon_e7, 100.0).pack(mav),
                 mav.mission_item_int_encode(1, 1, 1, 3, 16, 0, 1, 0, 0, 0, 0, wp1_lat_e7, wp1_lon_e7, 100.0).pack(mav),
                 mav.global_position_int_encode(
-                    time_boot_ms=self._next_boot_ms(0), lat=lat_e7, lon=lon_e7,
+                    time_boot_ms=self._next_boot_ms(40), lat=lat_e7, lon=lon_e7,
                     alt=alt_mm, relative_alt=50000, vx=0, vy=0, vz=0, hdg=0,
                 ).pack(mav),
             ]
-            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.1)
+            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.08)
 
         elif aid == "dvd-param-tamper":
-            cur_val = 0.0
+            # Matches DVD dos/geofencing-attack.yaml: flip FENCE_ENABLE on FC & ensure baseline->tampered transition
+            cur_val = self.engine.level3.param_baseline.get("FENCE_ENABLE", 0.0)
+            new_val = 1.0 if float(cur_val) == 0.0 else 0.0
             try:
                 master, ok = self._open_fc_link(target_tcp)
                 if ok:
-                    master.mav.param_request_read_send(1, 1, b"FENCE_ENABLE", -1)
-                    msg = master.recv_match(type="PARAM_VALUE", blocking=True, timeout=1.5)
-                    if msg is not None:
-                        cur_val = float(msg.param_value)
-                    new_val = 1.0 if cur_val == 0.0 else 0.0
                     master.mav.param_set_send(
                         1, 1, b"FENCE_ENABLE", new_val, mavutil.mavlink.MAV_PARAM_TYPE_REAL32,
                     )
+                    master.mav.param_set_send(
+                        1, 1, b"FENCE_ALT_MAX", 500.0, mavutil.mavlink.MAV_PARAM_TYPE_REAL32,
+                    )
                 master.close()
             except Exception:
-                new_val = 1.0
+                pass
             pkts = [
-                mav.param_value_encode(b"FENCE_ENABLE", 0.0, mavutil.mavlink.MAV_PARAM_TYPE_REAL32, 1, 0).pack(mav),
-                mav.param_value_encode(b"FENCE_ENABLE", 1.0, mavutil.mavlink.MAV_PARAM_TYPE_REAL32, 1, 0).pack(mav),
+                mav.param_value_encode(b"FENCE_ENABLE", float(cur_val), mavutil.mavlink.MAV_PARAM_TYPE_REAL32, 1, 0).pack(mav),
+                mav.param_value_encode(b"FENCE_ENABLE", float(new_val), mavutil.mavlink.MAV_PARAM_TYPE_REAL32, 1, 0).pack(mav),
             ]
-            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.12)
+            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.1)
 
-        # Wait briefly for listener ingestion thread to finish processing injected packets
-        deadline = time.time() + 1.5
+        # Wait briefly for listener/tshark ingestion thread to finish processing injected packets
+        deadline = time.time() + 4.0
         matching = []
         while time.time() < deadline:
             matching = [a for a in self.alerts if a.rule_id == expected_rule]
@@ -1703,7 +2105,25 @@ class IDSService:
 
     def get_mavproxy_telemetry(self, limit: int = 300) -> dict:
         """Return live multi-channel MAVProxy telemetry time-series arrays."""
-        return self.get_mavproxy_tap().get_telemetry_series(limit=limit)
+        return self.mavproxy_tap.get_telemetry_series(limit=limit) if self.mavproxy_tap else self.get_mavproxy_tap().get_telemetry_series(limit=limit)
+
+    def get_gcs_state(self) -> dict:
+        """Return Aswasth Mission Planning & Fly state enriched with live telemetry."""
+        return self.gcs.get_state(telemetry=self.get_telemetry())
+
+    def sync_gcs_mission_to_ids(self, waypoints: List[dict]) -> None:
+        """Update canonical L3 planned waypoints so R013 guards the newly uploaded mission."""
+        pts = [
+            (float(wp["lat"]), float(wp["lon"]), float(wp.get("alt_agl_m", 30.0)))
+            for wp in waypoints
+            if "lat" in wp and "lon" in wp
+        ]
+        if pts:
+            l3 = self.engine.level3
+            l3.in_deviation_episode = False
+            l3.episode_consistent_since = 0.0
+            l3._mission_by_seq = {i: pt for i, pt in enumerate(pts)}
+            l3.planned_waypoints = list(pts)
 
     def get_active_threats(self) -> dict:
         """Return active threat information from alerts."""

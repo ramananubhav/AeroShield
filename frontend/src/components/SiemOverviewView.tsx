@@ -11,13 +11,17 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
+import { AttackSurfacePanel } from "./AttackSurfacePanel";
 import { LiveGpsMap } from "./LiveGpsMap";
 import { AttitudeHorizon, LiveWaveformChart } from "./TelemetryCharts";
 import type {
+  CaptureStatus,
   DVDAttackSpec,
+  FlightStateSnapshot,
   MAVEvent,
   MetricSample,
   MissionState,
+  RealtimeLogEntry,
   SecurityAlert,
   SOCIncident,
   SOCSummary,
@@ -29,20 +33,23 @@ import type {
 interface Props {
   summary: SOCSummary | null;
   status?: StatusPayload;
+  capture?: CaptureStatus;
   mission?: MissionState;
   telemetry: TelemetrySnapshot | null;
+  flight?: FlightStateSnapshot;
   events: MAVEvent[];
   alerts: SecurityAlert[];
   incidents: SOCIncident[];
   sources: SourceIPRecord[];
   attacks: DVDAttackSpec[];
+  telemetryLogs?: RealtimeLogEntry[];
   history: MetricSample[];
   onAcknowledge?: (alertId: string) => void;
   onFilterQuery: (q: string) => void;
-  onNavigate: (tab: "discover" | "incidents" | "sources" | "attacks") => void;
+  onNavigate: (tab: "discover" | "incidents" | "sources" | "attacks" | "realtime_logs" | "flight_lifecycle") => void;
 }
 
-type OverviewWorkspace = "map" | "trends" | "alerts";
+type OverviewWorkspace = "map" | "trends" | "alerts" | "surface";
 
 function severityPill(sev: string): string {
   const s = (sev || "").toUpperCase();
@@ -55,13 +62,16 @@ function severityPill(sev: string): string {
 export const SiemOverviewView: React.FC<Props> = ({
   summary,
   status,
+  capture,
   mission,
   telemetry,
+  flight,
   events,
   alerts,
   incidents,
   sources,
   attacks,
+  telemetryLogs = [],
   history,
   onAcknowledge,
   onFilterQuery,
@@ -115,6 +125,46 @@ export const SiemOverviewView: React.FC<Props> = ({
 
   return (
     <div className="space-y-4">
+      {/* Compact Event-Driven Flight Lifecycle Strip */}
+      <div className="soc-surface flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2.5 font-mono">
+          <span
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+              flight?.session_active
+                ? "border-sky-500/45 bg-sky-500/15 text-sky-200"
+                : "border-slate-700 bg-slate-900/70 text-slate-200"
+            }`}
+          >
+            DRONE STATUS: {flight?.display_status || "IDLE"}
+          </span>
+          <span
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+              flight?.session_active
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                : "border-slate-700 bg-slate-900/70 text-slate-400"
+            }`}
+          >
+            FLIGHT SESSION: {flight?.session_active ? `ACTIVE · ${flight.session_id}` : "NOT ACTIVE"}
+          </span>
+          <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+            SECURITY IDS: ACTIVE
+          </span>
+        </div>
+        <div className="flex items-center gap-3">
+          {!flight?.session_active && (
+            <span className="hidden text-[11px] text-slate-500 xl:inline">
+              Idle suppressed: {flight?.telemetry_metrics?.idle_suppressed_count ?? 0} packets
+            </span>
+          )}
+          <button
+            onClick={() => onNavigate("flight_lifecycle")}
+            className="shrink-0 whitespace-nowrap font-medium text-sky-400 hover:text-sky-300"
+          >
+            Flight Lifecycle &amp; Logs →
+          </button>
+        </div>
+      </div>
+
       {/* Row 1: Calm PayPal-style Hero Metric Cards (4 focused KPIs) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="soc-surface flex flex-col justify-between p-4">
@@ -181,9 +231,14 @@ export const SiemOverviewView: React.FC<Props> = ({
               {telemetry?.armed ? "Armed" : "Safe"}
             </span>
           </div>
-          <div className="mt-2 flex items-center justify-between text-xs text-slate-400">
+          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-400">
             <span className="tabular-nums">{summary?.event_rate_eps ?? 0} msgs/sec</span>
-            <span className="tabular-nums">{summary?.total_events ?? 0} packets</span>
+            <button
+              onClick={() => onNavigate("realtime_logs")}
+              className="shrink-0 whitespace-nowrap font-medium text-sky-400 hover:text-sky-300"
+            >
+              Telemetry logs →
+            </button>
           </div>
         </div>
 
@@ -232,6 +287,16 @@ export const SiemOverviewView: React.FC<Props> = ({
             <Activity size={13} /> Threat Trends &amp; Telemetry
           </button>
           <button
+            onClick={() => setWorkspace("surface")}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+              workspace === "surface"
+                ? "bg-sky-500 text-slate-950 shadow-sm"
+                : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-200"
+            }`}
+          >
+            <ShieldCheck size={13} /> Attack Surface &amp; Posture
+          </button>
+          <button
             onClick={() => setWorkspace("alerts")}
             className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
               workspace === "alerts"
@@ -252,9 +317,25 @@ export const SiemOverviewView: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-slate-400">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+          {capture && (
+            <button
+              onClick={() => onNavigate("realtime_logs")}
+              className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] transition ${
+                capture.is_running
+                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                  : "border-slate-800 bg-[#080f1e] text-slate-400 hover:border-slate-600"
+              }`}
+            >
+              {capture.is_running
+                ? capture.mode === "docker-bridge"
+                  ? `TShark ${capture.bridge_interface || "br"} · ${capture.dissect_rate_pps} pps`
+                  : `TShark UDP · ${capture.dissect_rate_pps} pps`
+                : "TShark Idle"}
+            </button>
+          )}
           <span className="hidden sm:inline">Feed:</span>
-          <span className="max-w-[230px] truncate rounded-lg border border-slate-800 bg-[#080f1e] px-2.5 py-1 font-mono text-[11px] text-sky-300">
+          <span className="max-w-[210px] truncate rounded-lg border border-slate-800 bg-[#080f1e] px-2.5 py-1 font-mono text-[11px] text-sky-300">
             {telemetry?.last_source_ip || "Waiting"}:{telemetry?.last_source_port || 0}
           </span>
         </div>
@@ -435,6 +516,50 @@ export const SiemOverviewView: React.FC<Props> = ({
             </div>
             <LiveWaveformChart history={history} />
           </div>
+
+          <div className="soc-surface p-6">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-white">Latest Real-Time Telemetry Tail</h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Most recent MAVLink frames decoded by TShark across the independent DVD bridge.
+                </p>
+              </div>
+              <button
+                onClick={() => onNavigate("realtime_logs")}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-sky-400 hover:text-sky-300"
+              >
+                Open Real-Time Logs <ArrowRight size={13} />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {telemetryLogs.length === 0 ? (
+                <div className="soc-surface-muted p-6 text-center text-xs text-slate-400">
+                  Waiting for live wire frames from TShark...
+                </div>
+              ) : (
+                telemetryLogs.slice(-6).reverse().map((l) => (
+                  <div
+                    key={l.seq}
+                    className="soc-surface-muted flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 font-mono text-[11px]"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="text-slate-400">{l.src_ip}:{l.src_port}</span>
+                      <span className="font-semibold text-sky-300">{l.msg_type}</span>
+                      <span className="truncate text-slate-300">{l.summary}</span>
+                    </div>
+                    {l.alert_rule_ids && l.alert_rule_ids.length > 0 ? (
+                      <span className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
+                        {l.alert_rule_ids.join(", ")}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-slate-500">{l.proto}</span>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -558,14 +683,14 @@ export const SiemOverviewView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Calm System Listener Health Strip */}
+      {workspace === "surface" && <AttackSurfacePanel />}
+
+      {/* Calm System Capture Health Strip */}
       <div className="soc-surface-muted flex flex-wrap items-center justify-between gap-4 px-5 py-2.5 font-mono text-[11px] text-slate-400">
-        <span>PACKETS: {status?.message_count ?? summary?.total_events ?? 0}</span>
-        <span>DROPPED: {status?.listener_stats?.events_dropped ?? 0}</span>
-        <span>ERRORS: {status?.listener_stats?.errors ?? 0}</span>
-        <span>
-          QUEUE: {status?.listener_stats?.queue_size ?? 0} / {status?.listener_stats?.queue_maxsize ?? 0}
-        </span>
+        <span>CAPTURE: {capture?.mode?.toUpperCase() || (status?.is_running ? "ACTIVE" : "STOPPED")}</span>
+        <span>DISSECTED: {capture?.frames_dissected ?? summary?.total_events ?? 0}</span>
+        <span>RATE: {capture?.dissect_rate_pps ?? 0} pps</span>
+        <span>DEDUPED: {capture?.frames_deduped ?? 0}</span>
         <span>UPTIME: {status?.listener_uptime ? `${Math.round(status.listener_uptime)}s` : "0s"}</span>
       </div>
     </div>

@@ -1,334 +1,187 @@
-# AERO-SHIELD
+# AeroShield — UAV Vulnerability Assessment, Intrusion Detection & Digital Forensics Platform
 
-**Cyber-Physical Drone Intrusion Detection System**
+AeroShield is a unified ground-based UAV cybersecurity platform built around **Damn Vulnerable Drone (DVD)** as its controlled, isolated lab environment. It combines:
 
-PUSHPAK Grand Challenge 2026 — Grand Challenge 3 (Security of Drones), Objective 2: Drone Intrusion Detection System (Drone IDS).
+- **Live passive MAVLink & wire monitoring** via `tshark` + `mavlink_2_common.lua` on DVD's Docker bridge (`br-*`, `10.13.0.0/24`).
+- **Four-level deterministic intrusion detection (`L0–L3`, `R001–R014`)** preserved from the validated Stage-1 core engine.
+- **Structured UAV vulnerability assessment** (`VA-*` findings, CVSS v3.1 scores, `CONFIRMED` / `POTENTIAL` / `INFORMATIONAL` classes, live read-only checks against DVD endpoints and ArduCopter safety parameters).
+- **Explainable, anti-double-counting Risk Fusion Engine v2** (severity weight, confidence, burst deduplication, cross-category correlation bonus, asset criticality, time decay).
+- **Persistent SQLite incident management** (`DETECTED → CORRELATED → INVESTIGATING → RESOLVED` / `FALSE_POSITIVE`) linked to findings and forensic evidence.
+- **Digital forensics evidence vault** (`runs/aeroshield.db` + `runs/forensics_vault/` read-only `0444` files) with SHA-256 hash chaining, HMAC-SHA256 manifest signatures, integrity verification, export, and a chain-of-custody audit log.
+- **MITRE ATT&CK for ICS mapping** (`src/security/mitre_ics.py`) with justified mappings only (no forced mappings; e.g., `R007`, `VA-SIM-005`, `VA-NET-008`, and `VA-API-009` are explicitly marked `Unmapped`).
+- **Automated research-grade evaluation & reporting** (`src/evaluation/evaluator.py`, `src/assessment/posture.py`, `src/reports/pdf_report.py`) separating synthetic multi-variant testing from live DVD benign wire baselines, computing a transparent 0–100 Security Posture Score, and generating downloadable PDF 1.4 assessment and incident reports with zero external PDF dependencies.
+- **Event-driven DVD Flight Lifecycle & Post-Flight Log Analysis** (`src/flight/`) tracking real confirmed FC transitions (`IDLE → ARMED → TAKING_OFF → AIRBORNE → AUTOPILOT → RETURNING_HOME → LANDING → COMPLETED`), suppressing routine idle flight telemetry (`idle_suppressed_count`) while keeping security IDS 100% active during idle (`session_id=NULL` idle alerts), and generating 13-section read-only post-flight security reports (filling DVD's empty `post-flight-analysis.py`).
+- **Aswasth-based Mission Planner & Fly Console** capable of loading saved DVD missions (`waypoints_circle.txt`), pulling/uploading missions directly on the DVD ArduCopter FC, and executing `AUTOPILOT_FLY`.
+- **Professional dark SOC React + TypeScript dashboard** served alongside FastAPI on `http://localhost:5001`.
 
-> **Stage-1 validation was performed using ArduCopter SITL and Mission Planner.**
->
-> SITL (software-in-the-loop) is simulation: a simulated vehicle, simulated
-> sensors, simulated GPS and simulated physics running on a laptop. SITL is
-> **not** physical UAV validation. This repository makes no claim of physical
-> drone, real-UAV, production, field, onboard, PX4, or multi-drone validation,
-> and no claim of live GPS-spoofing, live DoS, live telemetry-manipulation, or
-> live command-injection validation. See [Current limitations](#15-current-limitations)
-> and `docs/validation/STAGE1_VALIDATION.md`.
-
----
-
-## 1. Overview
-
-AERO-SHIELD is a ground-based, single-UAV, MAVLink intrusion detection system.
-It passively monitors a drone's downlink telemetry, evaluates every event
-against 14 deterministic detection rules (R001–R014) organised in four levels
-(L0–L3), fuses detections into a 0–100 risk score, and emits explainable
-security alerts with evidence citations. Operators view live state, risk, and
-alerts through a FastAPI service and a Streamlit dashboard.
-
-Stage-1 scope: ground laptop deployment, one ArduCopter vehicle at a time,
-vehicle-emitted MAVLink only (downlink). Detection only — the IDS takes no
-response or mitigation actions.
-
-## 2. Problem
-
-UAVs face cyber-physical attacks: GPS spoofing, MAVLink anomalies, command
-injection, telemetry manipulation, denial of service, and parameter/integrity
-tampering. Single-layer defences miss cross-channel inconsistencies (e.g. GPS
-claims motion the IMU never felt). AERO-SHIELD checks communication,
-navigation, command, telemetry, mission, and integrity channels together and
-in real time.
-
-## 3. Key capabilities
-
-- MAVLink ingestion (live UDP) plus DataFlash `.bin` replay and deterministic
-  synthetic scenario generators.
-- 14 deterministic rules across 4 levels with frozen thresholds
-  (`src/detection/specs.py`, `config/default.yaml`).
-- Risk fusion (0–100, LOW / ELEVATED / HIGH / CRITICAL) with per-category
-  decay, and explainable alerts (rule ID, category, confidence, reason codes,
-  supporting features, evidence IDs).
-- FastAPI service (`:5000`) and Streamlit dashboard (`:8501`).
-- Automated V3 benchmark with independent ground truth and a frozen,
-  SHA-pinned result file.
-- Live integration with ArduCopter SITL and Mission Planner via a passive
-  MAVLink router tap (no flight-controller modification).
-
-## 4. Architecture
-
-```
-ArduCopter SITL (TCP 5760, serial0, single client)
-        │  real MAVLink v2 (simulated vehicle/sensors/GPS/physics)
-        ▼
-scripts/mavlink_router.py  (stream-rate negotiation, reconnect)
-        ├──UDP──►  Mission Planner (Windows host, UDP 14551, bidirectional)
-        └──UDP──►  AERO-SHIELD IDS (127.0.0.1:14552, vehicle downlink only, passive)
-                        │  MAVLinkListener → UAVEvent → IDSService → IDSEngine
-                        ▼
-                   Normalizer / UAVState tracker
-                        ▼
-                   L0 sanity → L1 communication → L2 cyber-physical → L3 mission/control
-                        ▼
-                   RiskFusionEngine (0–100 + level)
-                        ▼
-                   AlertGenerator (+ ForensicCapture → JSONL)
-                        ├──►  FastAPI :5000 (/api/ids/*)
-                        └──►  Streamlit dashboard :8501
-```
-
-Full description: `docs/architecture/ARCHITECTURE.md`. Install/startup:
-`docs/deployment/INSTALL.md`. Windows/GCS side: `windows/WINDOWS_SETUP.md`.
-
-## 5. Detection architecture
-
-| Level | Name | Rules | Focus |
-|-------|------|-------|-------|
-| L0 | Sanity | R001, R002, R003, R007, R011 (altitude part) | Impossible values — physics-boundary checks |
-| L1 | Communication | R004, R005, R010, R012 | Protocol anomalies — unknown systems, floods, clock regression, gaps |
-| L2 | Cyber-physical | R009, R011 (GPS-fix part) | Cross-modal consistency — GPS vs IMU/velocity/baro, fix quality |
-| L3 | Mission/control | R006, R008, R013, R014 | Intent and command context — modes, config commands, plan deviation, parameters |
-
-Implementation: `src/detectors/level0/sanity.py`,
-`src/detectors/level1/communication.py`,
-`src/detectors/level2/cyber_physical.py`,
-`src/detectors/level3/mission.py`. Authoritative rule registry with
-thresholds and reason codes: `src/detection/specs.py`.
-
-## 6. R001–R014 overview
-
-| Rule | Name | Level | Threshold / trigger |
-|------|------|-------|---------------------|
-| R001 | Impossible position | L0 | Position speed > 25 m/s (Haversine / source-time) |
-| R002 | Impossible velocity | L0 | Reported speed > 25 m/s (phase-aware) |
-| R003 | Impossible climb rate | L0 | Vertical speed > 10 m/s |
-| R004 | Unknown system | L1 | System ID ∉ {1} or component ∉ {1, 200} |
-| R005 | Message flood | L1 | > 100 messages in 1 s window (latched per burst) |
-| R006 | Suspicious mode change | L3 | Suspicious map + FSM + rapid-change counter (> 3) + in-flight disarm |
-| R007 | Battery anomaly | L0 | Voltage < 10 V or > 16 V (≥ 99 V "no data" sentinel skipped) |
-| R008 | Config command | L3 | Command ID in {178, 179, 180, 201–211} |
-| R009 | GPS/IMU disagreement | L2 | 5 sub-checks (attitude / velocity / baro-alt > 300 m / IMU rate > 50 °/s / speed > 30 m/s, 5 s freshness) |
-| R010 | Timestamp regression | L1 | Source timestamp moves backward (strict) |
-| R011 | Sensor range violation | L0+L2 | Altitude > 10,000 m; GPS fix < 3; satellites < 6 |
-| R012 | Telemetry gap | L1 | Silent gap > 1 s (visible on next event) |
-| R013 | Mission deviation | L3 | > 50 m point-to-segment off plan (episode-gated) |
-| R014 | Critical parameter change | L3 | Change vs first-observed baseline in {FENCE_ENABLE, RTL_ALT, FS_BATT_ENABLE, GPS_GLITCH_ENABLE, BARO_GLITCH_ENABLE, FIRMWARE_VERSION} |
-
-Rule catalogue with reason codes: `reports/final_proposal_source/FINAL_RULE_CATALOGUE.md`.
-
-## 7. Supported validation modes
-
-| Mode | What it proves | Evidence level |
-|------|----------------|----------------|
-| Deterministic synthetic benchmark | Every rule fires on its attack model; no pre-injection alerts | Benchmark (see §11) |
-| Active MAVLink loopback (UDP 127.0.0.1) | Real-socket detection (ACT-C01/R006) | Benchmark record |
-| ArduCopter SITL + Mission Planner live | End-to-end ingestion, alerting, API, dashboard, R014 event | Live SITL (see §12) |
-| DataFlash `.bin` replay | Parser path (external logs; 5 tests skip without them) | Unit tests |
-| Physical UAV / production | **Not validated — no evidence in this repository** | — |
-
-## 8. SITL setup
-
-Requires an external ArduPilot checkout (not vendored here — see
-`third_party/ARDUPILOT.md`). Validated against ArduPilot commit `6784e2ff`
-(ArduCopter V4.8.0-dev SITL).
-
-```bash
-# 1. SITL (from your ArduPilot checkout)
-Tools/autotest/sim_vehicle.py -v ArduCopter -L AERO_SHIELD --speedup 1 --no-mavproxy
-# 2. Router  3. IDS  4. Mission Planner (connect UDP 14551) — in this order
-```
-
-`portable/START_SITL.sh` documents the exact SITL invocation. Start the IDS
-only after SITL reports GPS 3D fix, otherwise R011 fires at start-up. Full
-procedure: `docs/deployment/INSTALL.md`.
-
-## 9. Mission Planner integration
-
-Mission Planner 1.3.83 (Windows) connects over UDP 14551 through the router.
-It receives full telemetry and a parameter download and can fly AUTO missions
-(CIRCLE, SMART_RTL, LOITER, GUIDED changes demonstrated). The IDS observes the
-vehicle's COMMAND_ACKs (ARM, DO_SET_MODE, TAKEOFF, MISSION commands). No
-flight-controller modification is needed. The IDS sees vehicle downlink only —
-GCS→vehicle uplink commands are not visible to it.
-
-## 10. Dashboard and API
-
-- **FastAPI `:5000`** — `/api/ids/*`: status, alerts, risk. No
-  authentication or TLS in Stage-1 (local use only).
-- **Streamlit `:8501`** — Security tab (risk banner, active threats, live
-  map, alert history, timelines, per-rule activity) and Mission tab
-  (waypoints, deviation, mission map). Failed API polls keep last-good data
-  with a warning. The map needs internet for tiles; the MAVLink path is local.
-
-## 11. Benchmark validation
-
-Canonical file: `runs/benchmark/v3/BENCH-V3-FULL.jsonl`
-(documented copy: `benchmark/BENCH-V3-FULL.jsonl`)
-
-- **SHA-256:** `009bb35afd3cc9f3f7f6c09292896f1f5a139145705f8c877e9c2cd17473b247`
-- **Records:** 30 = 1 protocol + 25 detection + 1 benign + 3 sustained.
-- **Scenarios:** 16 unique attack scenarios (ACT-A01…ACT-O01
-  deterministic-synthetic + ACT-C01 active-MAVLink-loopback) plus 9
-  repeatability re-runs. All 14 rules exercised.
-- **Results:** TP **29** / FP **0** / FN **0** / TN **14**; precision 100%,
-  recall 100%. Per-rule TP in `reports/raw/BENCHMARK_PER_RULE.csv`.
-- **Latency:** event-time on a virtual clock (0.0 ms = the triggering event).
-  Per-event engine cost stays sub-millisecond (p95 ≤ 0.87 ms sustained);
-  accumulation rules are legitimately slower (R012 ≈ 1.8 s by design —
-  visible on next event; R013 up to ≈ 8.3 s to accumulate 50 m at 6 m/s).
-- **Scope (must accompany these numbers):** benign corpus is 60 events /
-  2.95 s, so the 0% figure is 0 of 14 rule-level negatives — **benchmark FPR
-  is not production FPR**. One attack variant per rule; no adversarial or
-  gradual-evasion variants. 11 of the 29 TP come from re-runs (18 unique).
-  The protocol record itself states `real_drone_validated: false` and
-  `sitl_validated: false` for this corpus.
-
-## 12. Live validation
-
-ArduCopter V4.8.0-dev SITL + Mission Planner 1.3.83, one laptop
-(WSL2 Ubuntu 22.04, Python 3.11). Frozen evidence in `reports/raw/` and
-`reports/final_proposal_source/evidence/raw/`.
-
-- **Monitored operation:** 6 fixed-stack runs, **11,652 s (3.24 h), 210,265
-  events, 15,516 m**. Zero position discontinuities; zero dropped events at
-  every measured sample (shutdown counters on the long run: received 85,618 /
-  emitted 75,940 / dropped 0 / errors 0).
-- **Clean baseline:** 252 s GUIDED hover at 10 m — 0 alerts, risk 0.0 LOW.
-- **Controlled R014 attack (the only deliberate live attack):** PARAM_SET
-  FENCE_ENABLE 0→1 via the router's GCS input. IDS echo at 3.5 ms,
-  ALERT-0001 (R014, INTEGRITY, HIGH, 0.95) at **3.7 ms**, API-visible at
-  22.1 ms. Risk 0 → 80.8 HIGH, decayed to LOW at 17.6 s and 0.0 at 22.6 s.
-  Restore to baseline raised no second alert. (3 non-frozen repeats: alert at
-  13.1 / 3.0 / 4.1 ms.)
-- **Other live alerts (40 total, not deliberate attacks):** 22 test-artefact
-  alerts from a foreign MAVProxy node during a connectivity check (R004/R006);
-  11 legitimate operator mode changes flagged by R006; 4 R003 alerts on a
-  genuine free fall (operator disarmed at ~100 m — a real safety event the
-  rule cannot distinguish from falsified telemetry); 2 suspected R009 false
-  positives on normal AUTO deceleration (0.62/h, 0.13/km).
-- **Resources (ground laptop, vehicle landed, live stream rate):** ≈1.15% of
-  one core mean, RSS ≈ 89–90 MB at 17.6 events/s; in-memory stress 1,000 and
-  5,000 events/s for 60 s with 0 drops. No ARM/embedded measurement exists.
-
-## 13. Installation
-
-```bash
-# Restore (creates .venv, installs requirements)
-bash portable/RESTORE_AERO_SHIELD.sh
-cd aero-shield && source .venv/bin/activate
-# Tests / benchmark
-python -m pytest tests/ -q            # expected: 392 passed, 5 skipped
-python main.py benchmark              # regenerates benchmark (see note below)
-# Live stack (separate terminals, in order)
-bash portable/START_SITL.sh           # ArduPilot checkout required
-bash portable/START_ROUTER.sh
-bash portable/START_IDS.sh            # live-api on 127.0.0.1:14552
-bash portable/START_DASHBOARD.sh      # :8501 (API on :5000)
-```
-
-Details, ports, and troubleshooting: `docs/deployment/INSTALL.md`.
-Note: `python main.py benchmark` re-runs the suite and rewrites the output
-file; the authoritative frozen result is the SHA-pinned JSONL above.
-
-## 14. Repository structure
-
-```
-.
-├── README.md                  this file (Stage-1 release notes)
-├── MASTER_PLAN.md             original planning document (history)
-├── main.py                    CLI: demo / benchmark / live / replay / status / dashboard / live-api
-├── requirements.txt
-├── verify_v3.py / verify_scenarios.py / check_rule_ids.py / check_records.py
-├── config/default.yaml        frozen thresholds
-├── src/                       engine, detectors L0–L3, specs registry, ingestion,
-│                              fusion, alerting, scenarios, benchmark v3, harness, api, dashboard
-├── tests/                     20 modules (392 passed, 5 skipped — see §12/validation doc)
-├── scripts/mavlink_router.py  passive SITL→MP/IDS fan-out
-├── portable/                  RESTORE + START_* scripts
-├── windows/WINDOWS_SETUP.md   Mission Planner setup
-├── environment/               host manifests + benchmark SHA record
-├── docs/
-│   ├── architecture/          Stage-1 architecture (this release)
-│   ├── deployment/            INSTALL (this release)
-│   ├── validation/            STAGE1_VALIDATION (this release)
-│   └── archive/               superseded historical docs (labelled, read-only history)
-├── benchmark/                 documented copy of canonical V3 JSONL
-├── evidence/                  small frozen evidence excerpts (no event logs)
-├── reports/                   frozen Stage-1 evidence package (authoritative, unchanged)
-│   ├── raw/                   CSVs, JSONs, pytest record, live evidence
-│   └── final_proposal_source/ proposal source + limitations + live/validation reports
-├── runs/benchmark/v3/BENCH-V3-FULL.jsonl   canonical benchmark (SHA-pinned)
-└── third_party/ARDUPILOT.md   external ArduPilot pin (tree NOT vendored)
-```
-
-`ui-reference/`, full `ardupilot/` source, `.venv/`, and `runs/` event logs
-are intentionally not part of this repository.
-
-## 15. Current limitations
-
-Condensed from `reports/final_proposal_source/FINAL_LIMITATIONS.md`, which is
-authoritative:
-
-1. **No physical drone.** All live evidence is ArduCopter SITL on one laptop.
-2. **No onboard/companion-computer deployment** (no ARM measurements).
-3. No PX4 validation (ArduCopter mode map and ArduPilot parameter names only).
-4. Single-UAV design (known system ID {1}); no multi-drone validation.
-5. Only one deliberate live attack (R014, single frozen trial + 3 repeats).
-6. GPS spoofing, DoS, telemetry manipulation, command injection are
-   benchmark/replay evidence only — not live-validated.
-7. **Parameter integrity only (R014). Firmware image integrity is NOT
-   implemented** (no hash/signature/attestation); four of the six tracked
-   names are not real ArduCopter 4.8 parameters.
-8. Alerts are unauthenticated HTTP (no TLS/signing; CORS `*`); logs are not
-   tamper-evident and have no rotation; detection only, no mitigation.
-9. Benchmark benign corpus is tiny (60 events) — benchmark FPR is not
-   production FPR. R009 showed 2 suspected live FPs; R006 flags legitimate
-   operator mode changes and cannot distinguish authorised from injected
-   commands (uplink is invisible to the IDS).
-10. Benchmark latency is virtual-clock event-time; the alert field
-    `detection_latency_ms` is always 0.0 (dashboard "Latency 0 ms" is not a
-    measurement). Only one frozen live wall-clock latency exists (R014).
-11. Downlink-only: GCS→vehicle commands and mission uploads are unseen (only
-    vehicle acks/echoes). R013 needs the plan read back by the GCS; R014
-    needs the IDS running before the GCS parameter download.
-
-## 16. Stage-2 roadmap (future, not in this release)
-
-Labelled SITL attack corpus, real-flight-log replay, companion-computer
-profiling, PX4 mapping, multi-UAV design, TLS/authenticated alerts, firmware
-attestation, larger benign corpus, repeat live campaigns. `docs/ROADMAP.md`
-retained as history; treat it as superseded where it conflicts with the
-frozen evidence.
-
-## 17. Testing
-
-```bash
-python -m pytest tests/ -q
-# 392 passed, 5 skipped (skips: tests/test_ardupilot_parser.py needs external
-# ArduPilot DataFlash sample logs not shipped here), ~6 min
-```
-
-Frozen record: `reports/raw/pytest_final_20260926.txt` (benchmark SHA
-identical before and after the run). Running pytest appends to
-`runs/alerts.jsonl` and creates `runs/run_*` / `runs/benchmark/report_*.txt`
-— all git-ignored by design.
-
-## 18. License / intellectual property
-
-**No license is granted by this repository.** It is intentionally shared
-privately pending PUSHPAK competition / institutional IP clearance. Do not
-treat any file here as MIT, Apache, GPL, or otherwise licensed unless a
-license file is added with explicit approval. ArduPilot itself is GPLv3 and
-is referenced only as an external dependency (see `third_party/ARDUPILOT.md`).
-
-## 19. Citation / contact
-
-Stage-1 release baseline `stage1-frozen`. For the evidence behind any number
-above, start at `docs/validation/STAGE1_VALIDATION.md` and
-`reports/final_proposal_source/FINAL_LIMITATIONS.md`. No maintainer contact is
-published in this tree pending IP clearance.
+> **Safety & Validation Scope:** All live validation in this repository was executed against the isolated **Damn Vulnerable Drone (DVD)** Docker lab (`10.13.0.0/24`). No physical UAV, field deployment, or production TLS/KMS infrastructure is claimed. Historical Stage-1 benchmark artifacts remain frozen under `reports/` and `runs/benchmark/v3/BENCH-V3-FULL.jsonl`.
 
 ---
 
-*Stage-1 release candidate. Superseded draft EXPUNGED from this file; the
-pre-release draft is preserved in `docs/archive/README_stage1_draft_SUPERSEDED.md`.
-Detector logic, thresholds, benchmark data, and frozen evidence are unchanged
-from the validated baseline.*
+## Architecture Overview
+
+See [docs/security/PLATFORM_ARCHITECTURE.md](docs/security/PLATFORM_ARCHITECTURE.md) for the full diagram and module breakdown.
+
+```
+Damn Vulnerable Drone (isolated Docker bridge 10.13.0.0/24)
+  ├── simulator              (10.13.0.5 — :8000 Flask console, :8080 gzweb)
+  ├── flight-controller      (10.13.0.2 — ArduCopter SITL :5762->5760)
+  ├── companion-computer     (10.13.0.3 — mavlink-routerd :5760, Web :3000, SSH :2223, RTSP :554)
+  └── ground-control-station (10.13.0.4 — MAVProxy :14551, QGC :14555)
+              │
+              │ passive AF_PACKET + PACKET_MR_PROMISC (ephemeral capture sidecar)
+              ▼
+AeroShield FastAPI + React Platform (:5001)
+  ├── src/ingestion/         tshark_stream.py, dvd_service_client.py, mavproxy_tap.py
+  ├── src/detectors/         L0 Sanity · L1 Communication · L2 Cyber-Physical · L3 Mission/Control
+  ├── src/fusion/            risk_fusion.py (v2 explainable, burst-dedup, correlation bonus)
+  ├── src/assessment/        scanner.py (read-only DVD probes + CVSS v3.1), posture.py (0-100 score)
+  ├── src/evaluation/        evaluator.py (Dataset A synthetic corpus + Dataset B live baseline)
+  ├── src/reports/           pdf_report.py (dependency-free PDF 1.4 assessment & incident reports)
+  ├── src/flight/            lifecycle_manager.py, state_detector.py, session_manager.py, telemetry_collector.py, log_analyzer.py
+  ├── src/incidents/         manager.py (persistent SQLite lifecycle & artifact links)
+  ├── src/forensics/         evidence_store.py (SHA-256 chain + HMAC manifest + custody log)
+  ├── src/security/          auth.py (API key RBAC: viewer/analyst/admin + CORS), mitre_ics.py
+  ├── src/core/              ids_service.py, aswasth_gcs.py, wireshark_inspector.py, db.py
+  └── frontend/              React 18 + TypeScript + Tailwind + Leaflet + Plotly
+```
+
+---
+
+## Detection Evaluation (Controlled Lab Results)
+
+Dataset A (controlled multi-variant synthetic corpus: 3 benign multi-phase runs / 60s / 1,020 events + 25 attack variants across `R001–R014`) and Dataset B (live idle DVD Docker-bridge wire capture) are reported separately. See [reports/evaluation/DETECTION_EVALUATION.md](reports/evaluation/DETECTION_EVALUATION.md) for the per-rule table and reproduce via `python scripts/evaluate_detection.py`.
+
+| Evaluation | Dataset | TP | FP | FN | TN | Precision | Recall | F1 | FPR |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Before detector fixes | Dataset A (synthetic) | 22 | 3 | 3 | 39 | 0.8800 | 0.8800 | 0.8800 | 0.0714 |
+| After detector fixes | Dataset A (synthetic) | 25 | 3 | 0 | 39 | 0.8929 | 1.0000 | 0.9434 | 0.0714 |
+| Live DVD idle baseline (30s) | Dataset B (406 live events) | — | 0 | — | — | — | — | — | 0.0 FP/min (0.0 FP/1k) |
+
+Fixes verified by evaluation and live capture:
+- `R005` flood-latch bug fixed (`communication.py`): minimum alert confidence raised from `0.303` to `0.55` when rate exceeds threshold so `alerting.min_confidence=0.5` no longer drops active 130 Hz floods.
+- `R006` in-flight disarm dead code fixed (`mission.py`): tracks `last_armed` transitions in active flight modes instead of checking nonexistent `DISARMED` mode string.
+- `R009` IMU rate unit mismatch fixed (`cyber_physical.py`, `tshark_stream.py`): converts MAVLink `rad/s` rates to `deg/s` when tagged `imu_rates_unit="rad/s"`.
+- Live wire sentinel/clock-sync filtering (`tshark_stream.py`): filters passive `SYSTEM_TIME` (`2`) and `TIMESYNC` (`111`) from `sysid=1, compid=191`, EKF Null-Island `(0,0)` `GLOBAL_POSITION_INT`, and uninitialized `SYS_STATUS` voltage (`0`/`65535 mV`) from IDS evaluation while keeping them logged in Telemetry Logs.
+- Verified live `R004` detection post-filter: `POST /api/ids/dvd/attack/dvd-rogue-node` still triggers `R004` (`HIGH`) with real DVD source IPs (`10.13.0.1` TCP proxy, `10.13.0.4` GCS container UDP) and `0.268 ms` rule latency.
+
+> The remaining `FP=3` on Dataset A is solely `R006` (`AUTO -> RTL`), preserved intentionally because Stage-1 compatibility test `tests/test_detection.py` pins `AUTO -> RTL` as suspicious.
+
+---
+
+## Dashboard Pages
+
+| Section | Page | Capabilities |
+|---|---|---|
+| MONITOR | **Security Overview** | Live risk score, active incidents, UAV link/mode, GPS track, **Attack Surface Topology (DVD)**, **Security Posture Score**, PDF download |
+| MONITOR | **Telemetry Logs** | Real-time `tshark` wire stream, `Alerts Only` view, Wireshark JSON, CSV/JSONL/PCAP export |
+| MONITOR | **Flight Sensor Plots** | Live MAVProxy sensor telemetry waveforms |
+| MONITOR | **Drone Simulator (8000)** | Embedded DVD simulator console on port `8000` |
+| MONITOR | **Network Sources** | Observed container/IP traffic, flagged sources, pivot to Arkime query |
+| SECURITY | **Vuln Assessment** | Live DVD scan, CVSS v3.1 findings, MITRE ATT&CK (ICS) mapping, `PDF Report` export, Confirmed/Potential/Informational filters, scan history |
+| SECURITY | **Threat Detection** | Live detections (L0–L3), rule matrix (`R001–R014`), mission deviation |
+| SECURITY | **Incident Investigation** | Persistent lifecycle (`DETECTED → CORRELATED → INVESTIGATING → RESOLVED`), **Attack-to-Evidence Correlation Flow**, `Incident PDF`, notes, `tshark`/PCAP inspection |
+| SECURITY | **Digital Forensics** | Evidence browser, immutable snapshots (`0444`), SHA-256/HMAC integrity verification, custody log, JSON/JSONL export |
+| FLIGHT OPS | **Flight Lifecycle & Logs** | Event-driven state machine (`IDLE → ARMED → TAKEOFF → AUTOPILOT → RTH → LANDING → COMPLETED`), idle telemetry suppression, idle security alert feed, `Analyze Logs` 13-section report, `R001–R014` compatibility matrix |
+| FLIGHT OPS | **Mission Planner** | Waypoint editor, DTO lifecycle, GeoJSON geofences, `Pull DVD FC`, `DVD Circle`, `Autopilot Fly` |
+| FLIGHT OPS | **Fly Console** | Six-pack Primary Flight Display, live `MissionProgressOverlay`, two-step confirmation actions |
+| LAB & SYSTEM | **Attack Simulator** | Authorized DVD test scenarios (`R001–R014`) mapped to DVD YAML walkthroughs |
+| LAB & SYSTEM | **Live Traffic Search** | Arkime query compiler over `tshark` + Lua dissection |
+| LAB & SYSTEM | **Replay & Benchmark** | **Detection Accuracy & False-Positive Evaluation** (Dataset A vs Dataset B + MITRE ICS), historical replay and benchmark inspection |
+| LAB & SYSTEM | **Services & Controls** | Live container/port discovery and DVD stage controls |
+| LAB & SYSTEM | **System Config** | Full health checks, runtime threshold overrides, RBAC session keys, Risk Engine v2 breakdown |
+
+### Verified Screenshots
+
+- [Security Overview](docs/screenshots/overview_1280.png)
+- [Attack Surface Topology & Security Posture](docs/screenshots/attack_surface_1280.png)
+- [Detection Accuracy & False-Positive Evaluation](docs/screenshots/evaluation_1280.png)
+- [Vulnerability Assessment](docs/screenshots/assessment_1280.png)
+- [Vulnerability Finding w/ MITRE ATT&CK (ICS)](docs/screenshots/assessment_mitre_1280.png)
+- [Threat Detection](docs/screenshots/threat_detection_1280.png)
+- [Incident Investigation](docs/screenshots/incidents_1280.png)
+- [Incident Attack-to-Evidence Correlation Flow](docs/screenshots/incident_correlation_1280.png)
+- [Overview w/ Event-Driven Flight Lifecycle Strip (IDLE)](docs/screenshots/overview_lifecycle_idle_1280.png)
+- [Flight Lifecycle — IDLE Suppression & Idle Alerts](docs/screenshots/flight_lifecycle_idle_1280.png)
+- [Flight Lifecycle — AIRBORNE (Stage 2)](docs/screenshots/flight_lifecycle_airborne_1280.png)
+- [Flight Lifecycle — AUTOPILOT (Stage 3)](docs/screenshots/flight_lifecycle_autopilot_1280.png)
+- [Flight Lifecycle — RETURN TO HOME (Stage 4)](docs/screenshots/flight_lifecycle_rth_1280.png)
+- [Flight Lifecycle — Analyze Logs Report (Stage 5)](docs/screenshots/flight_lifecycle_analyze_1280.png)
+- [Flight Lifecycle — R001–R014 Compatibility Matrix](docs/screenshots/flight_lifecycle_matrix_1280.png)
+- [Digital Forensics](docs/screenshots/forensics_1280.png)
+- [System Configuration](docs/screenshots/system_config_1280.png)
+
+---
+
+## Installation
+
+```bash
+# 1. Python environment
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# 2. Frontend build
+cd frontend
+npm install
+npm run build
+cd ..
+
+# 3. Optional environment configuration (never commit .env)
+cp .env.example .env
+```
+
+System requirements: Python 3.11+ (tested on 3.14.2), Node.js 18+, Docker (for DVD and the ephemeral `tshark` bridge capture sidecar), `tshark` (Wireshark CLI).
+
+---
+
+## Startup & Shutdown
+
+Single-command reproducible startup (starts DVD containers if stopped, waits via HTTP poll for `:8000` and `:3000`, auto-triggers Stage 1 SITL/`mavlink-routerd` if `arducopter` is not running, builds `frontend/dist` if missing, and launches FastAPI + React + passive `tshark` IDS on `http://localhost:5001`):
+
+```bash
+./scripts/start_aeroshield.sh
+```
+
+Clean shutdown (stops AeroShield and its ephemeral `tshark` sidecar, leaving DVD running):
+
+```bash
+./scripts/stop_aeroshield.sh
+
+# Or also stop DVD containers:
+./scripts/stop_aeroshield.sh --with-dvd
+```
+
+See [docs/security/DEMO_RUNBOOK.md](docs/security/DEMO_RUNBOOK.md) for the step-by-step reproducible demonstration.
+
+---
+
+## Configuration & Security
+
+Copy `.env.example` to `.env`:
+
+- `AEROSHIELD_AUTH_MODE`: `optional` (default single-operator loopback lab) or `enforced` (requires API key on protected routes; auto-enforces if any key env var is set).
+- `AEROSHIELD_VIEWER_KEY` / `AEROSHIELD_ANALYST_KEY` / `AEROSHIELD_ADMIN_KEY`: constant-time checked (`X-API-Key` or `Authorization: Bearer`).
+- `AEROSHIELD_CORS_ORIGINS`: explicit comma-separated origins (replaces insecure `*` with credentials).
+- `AEROSHIELD_FORENSICS_HMAC_KEY`: signing key for forensic manifest HMAC-SHA256 (auto-generated into `runs/.forensics_key` mode `0600` if unset).
+- `AEROSHIELD_DB_PATH`: SQLite path (default `runs/aeroshield.db`).
+
+---
+
+## Known Limitations
+
+1. **Simulated Lab Only:** Live testing uses DVD Docker containers and ArduCopter SITL — not a physical drone.
+2. **MAVROS `compid=191` & `R006` `AUTO -> RTL` Trade-off:** `COMPANION_HEARTBEAT` (`hb_type=18, sysid=1`) and passive clock-sync frames (`SYSTEM_TIME=2`, `TIMESYNC=111` from `sysid=1, compid=191`) are filtered from IDS rule evaluation while remaining logged in Telemetry Logs, achieving `0.0 FP/min` in a 30s idle live DVD capture. Command/control frames from `compid=191` and unknown `sysid` values still trigger `R004`. On the synthetic corpus, `R006` intentionally flags `AUTO -> RTL` (`FP=3`) to preserve Stage-1 test compatibility (`tests/test_detection.py`).
+3. **Forensics Trust Boundary:** SHA-256 + local HMAC detects accidental edits and out-of-band tampering, but cannot stop an attacker who compromises both `runs/aeroshield.db` and the local signing key. External KMS/HSM key custody and WORM replication are required for legal non-repudiation.
+4. **Loopback TLS:** FastAPI serves HTTP on `:5001`; terminate TLS via a reverse proxy (nginx/Caddy) if exposed beyond loopback.
+5. **Runtime Auth Mode:** Default `optional` mode allows frictionless single-operator lab usage; set `AEROSHIELD_AUTH_MODE=enforced` with strong keys before sharing on a LAN.
+6. **Legacy Benchmark Scope:** Frozen Stage-1 benchmark files under `runs/benchmark/v3/` measure synthetic scenarios (`real_drone_validated: false`); they are not production FPR/recall figures.
+
+---
+
+## Documentation Index
+
+- [Platform Architecture](docs/security/PLATFORM_ARCHITECTURE.md)
+- [End-to-End Demonstration Runbook](docs/security/DEMO_RUNBOOK.md)
+- [Stage-1 Validation (Archived Reference)](docs/validation/STAGE1_VALIDATION.md)
+- [API Interactive Docs](http://localhost:5001/docs) (when running)

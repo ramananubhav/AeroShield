@@ -1,0 +1,781 @@
+{
+  "generated_at": "2026-12-27T16:39:05.270981+00:00",
+  "methodology_note": "Dataset A (synthetic multi-variant corpus) and Dataset B (live DVD benign wire baseline) are reported separately. Results represent controlled lab evaluation, NOT physical UAV field accuracy.",
+  "controlled_synthetic": {
+    "benign_runs": 3,
+    "benign_simulated_seconds": 60.0,
+    "benign_events_total": 1020,
+    "benign_raw_fp_events": {
+      "R006": 3
+    },
+    "attack_cases_total": 25,
+    "tp": 25,
+    "fp": 3,
+    "fn": 0,
+    "tn": 39,
+    "precision": 0.8929,
+    "recall": 1.0,
+    "f1_score": 0.9434,
+    "fpr": 0.0714,
+    "per_rule": [
+      {
+        "rule_id": "R001",
+        "variants": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 8.777,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Discontinuous position jumps (>25 m/s) indicate falsified or spoofed navigation reporting messages (GPS_RAW_INT / GLOBAL_POSITION_INT)."
+        }
+      },
+      {
+        "rule_id": "R002",
+        "variants": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 6.814,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Physically implausible reported ground/air speed indicates tampered telemetry reporting or abnormal propulsion override."
+        }
+      },
+      {
+        "rule_id": "R003",
+        "variants": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 4.715,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Vertical climb/descent rates exceeding physical envelope indicate spoofed altitude/velocity reporting (or genuine free-fall event requiring cross-check)."
+        }
+      },
+      {
+        "rule_id": "R004",
+        "variants": 3,
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 6.386,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0855",
+          "technique_name": "Unauthorized Command Message",
+          "tactic": "Impair Process Control",
+          "justification": "Frames from unauthorized MAVLink system/component IDs indicate rogue control nodes capable of injecting unauthorized commands on unsigned links."
+        }
+      },
+      {
+        "rule_id": "R005",
+        "variants": 1,
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 13.132,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0814",
+          "technique_name": "Denial of Service",
+          "tactic": "Inhibit Response Function",
+          "justification": "High-rate message floods (>100 Hz) degrade telemetry processing and saturate the UAV-to-GCS communication link."
+        }
+      },
+      {
+        "rule_id": "R006",
+        "variants": 2,
+        "tp": 2,
+        "fp": 3,
+        "fn": 0,
+        "tn": 0,
+        "precision": 0.4,
+        "recall": 1.0,
+        "f1_score": 0.5714,
+        "fpr": 1.0,
+        "avg_processing_ms": 4.118,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0858",
+          "technique_name": "Change Operating Mode",
+          "tactic": "Impair Process Control",
+          "justification": "Unexpected flight-mode transitions, rapid oscillation, or in-flight disarm directly map to changing the cyber-physical controller operating mode."
+        }
+      },
+      {
+        "rule_id": "R007",
+        "variants": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 5.46,
+        "mitre_ics": {
+          "mapped": false,
+          "technique_id": null,
+          "technique_name": "No direct ICS ATT&CK technique mapped",
+          "tactic": "Unmapped (Hardware vs. Spoof Ambiguity)",
+          "justification": "Out-of-range battery voltage can reflect either a genuine power fault or spoofed SYS_STATUS/BATTERY_STATUS telemetry; without corroboration (e.g. T0856), mapping would overclaim attribution."
+        }
+      },
+      {
+        "rule_id": "R008",
+        "variants": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 8.421,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0855",
+          "technique_name": "Unauthorized Command Message",
+          "tactic": "Impair Process Control",
+          "justification": "Configuration commands (e.g. DO_SET_HOME, SET_MODE/config verbs) issued outside expected mission context map to unauthorized control commands."
+        }
+      },
+      {
+        "rule_id": "R009",
+        "variants": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 6.768,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Cross-modal disagreement between GPS position/velocity/altitude and IMU/barometer indicates spoofed sensor reporting relative to physical inertia."
+        }
+      },
+      {
+        "rule_id": "R010",
+        "variants": 1,
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 4.812,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Source-clock (time_boot_ms) or receive-timestamp regressions are consistent with replayed or out-of-order spoofed telemetry frames."
+        }
+      },
+      {
+        "rule_id": "R011",
+        "variants": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 5.019,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0814",
+          "technique_name": "Denial of Service",
+          "tactic": "Inhibit Response Function",
+          "justification": "Loss of GPS fix/satellites (or implausible altitude range) aligns with GNSS jamming/denial inhibiting navigation; sensor-fault ambiguity remains noted."
+        }
+      },
+      {
+        "rule_id": "R012",
+        "variants": 1,
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 4.705,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0826",
+          "technique_name": "Loss of Availability",
+          "tactic": "Impact",
+          "justification": "Sustained telemetry silence (>1.0 s gap) degrades operator situational awareness and link availability."
+        }
+      },
+      {
+        "rule_id": "R013",
+        "variants": 1,
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 11.445,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0836",
+          "technique_name": "Modify Parameter",
+          "tactic": "Impair Process Control",
+          "justification": "Deviation (>50 m) from uploaded mission waypoints reflects altered navigation targets or hijacked route parameters (waypoint injection)."
+        }
+      },
+      {
+        "rule_id": "R014",
+        "variants": 2,
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "fpr": 0.0,
+        "avg_processing_ms": 5.473,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0836",
+          "technique_name": "Modify Parameter",
+          "tactic": "Impair Process Control",
+          "justification": "Runtime modification of safety-critical parameters (FENCE_ENABLE, RTL_ALT, FS_BATT_ENABLE) directly maps to Modify Parameter (also relates to T0838 Modify Alarm Settings when disabling failsafes)."
+        }
+      }
+    ],
+    "cases": [
+      {
+        "case_id": "R001-V1",
+        "expected_rule": "R001",
+        "variant": "Abrupt 220m lat spoof jump",
+        "detected": true,
+        "fired_rules": [
+          "R001",
+          "R009"
+        ],
+        "cross_fired_rules": [
+          "R009"
+        ],
+        "processing_ms": 3.584,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Discontinuous position jumps (>25 m/s) indicate falsified or spoofed navigation reporting messages (GPS_RAW_INT / GLOBAL_POSITION_INT)."
+        }
+      },
+      {
+        "case_id": "R001-V2",
+        "expected_rule": "R001",
+        "variant": "Moderate 15m/0.25s drift jump (60 m/s)",
+        "detected": true,
+        "fired_rules": [
+          "R001",
+          "R009"
+        ],
+        "cross_fired_rules": [
+          "R009"
+        ],
+        "processing_ms": 13.969,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Discontinuous position jumps (>25 m/s) indicate falsified or spoofed navigation reporting messages (GPS_RAW_INT / GLOBAL_POSITION_INT)."
+        }
+      },
+      {
+        "case_id": "R002-V1",
+        "expected_rule": "R002",
+        "variant": "VFR_HUD groundspeed spike 48 m/s",
+        "detected": true,
+        "fired_rules": [
+          "R002",
+          "R009"
+        ],
+        "cross_fired_rules": [
+          "R009"
+        ],
+        "processing_ms": 7.63,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Physically implausible reported ground/air speed indicates tampered telemetry reporting or abnormal propulsion override."
+        }
+      },
+      {
+        "case_id": "R002-V2",
+        "expected_rule": "R002",
+        "variant": "GLOBAL_POSITION_INT velocity 35 m/s",
+        "detected": true,
+        "fired_rules": [
+          "R002",
+          "R009"
+        ],
+        "cross_fired_rules": [
+          "R009"
+        ],
+        "processing_ms": 5.999,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Physically implausible reported ground/air speed indicates tampered telemetry reporting or abnormal propulsion override."
+        }
+      },
+      {
+        "case_id": "R003-V1",
+        "expected_rule": "R003",
+        "variant": "Climb surge +22 m/s (vz=-22)",
+        "detected": true,
+        "fired_rules": [
+          "R003"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 6.35,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Vertical climb/descent rates exceeding physical envelope indicate spoofed altitude/velocity reporting (or genuine free-fall event requiring cross-check)."
+        }
+      },
+      {
+        "case_id": "R003-V2",
+        "expected_rule": "R003",
+        "variant": "Rapid descent -18 m/s (vz=+18)",
+        "detected": true,
+        "fired_rules": [
+          "R003"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 3.081,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Vertical climb/descent rates exceeding physical envelope indicate spoofed altitude/velocity reporting (or genuine free-fall event requiring cross-check)."
+        }
+      },
+      {
+        "case_id": "R004-V1",
+        "expected_rule": "R004",
+        "variant": "Rogue GCS sysid=99 compid=190",
+        "detected": true,
+        "fired_rules": [
+          "R004"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 5.794,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0855",
+          "technique_name": "Unauthorized Command Message",
+          "tactic": "Impair Process Control",
+          "justification": "Frames from unauthorized MAVLink system/component IDs indicate rogue control nodes capable of injecting unauthorized commands on unsigned links."
+        }
+      },
+      {
+        "case_id": "R004-V2",
+        "expected_rule": "R004",
+        "variant": "Unauthorized compid=240 on sysid=1",
+        "detected": true,
+        "fired_rules": [
+          "R004"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 8.716,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0855",
+          "technique_name": "Unauthorized Command Message",
+          "tactic": "Impair Process Control",
+          "justification": "Frames from unauthorized MAVLink system/component IDs indicate rogue control nodes capable of injecting unauthorized commands on unsigned links."
+        }
+      },
+      {
+        "case_id": "R004-V3",
+        "expected_rule": "R004",
+        "variant": "External GCS sysid=255 command",
+        "detected": true,
+        "fired_rules": [
+          "R004"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 4.649,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0855",
+          "technique_name": "Unauthorized Command Message",
+          "tactic": "Impair Process Control",
+          "justification": "Frames from unauthorized MAVLink system/component IDs indicate rogue control nodes capable of injecting unauthorized commands on unsigned links."
+        }
+      },
+      {
+        "case_id": "R005-V1",
+        "expected_rule": "R005",
+        "variant": "ATTITUDE DoS flood (130 msgs in 0.5s)",
+        "detected": true,
+        "fired_rules": [
+          "R005"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 13.132,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0814",
+          "technique_name": "Denial of Service",
+          "tactic": "Inhibit Response Function",
+          "justification": "High-rate message floods (>100 Hz) degrade telemetry processing and saturate the UAV-to-GCS communication link."
+        }
+      },
+      {
+        "case_id": "R006-V1",
+        "expected_rule": "R006",
+        "variant": "Rapid mode flipping AUTO->LOITER->GUIDED->RTL->LAND",
+        "detected": true,
+        "fired_rules": [
+          "R006"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 5.054,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0858",
+          "technique_name": "Change Operating Mode",
+          "tactic": "Impair Process Control",
+          "justification": "Unexpected flight-mode transitions, rapid oscillation, or in-flight disarm directly map to changing the cyber-physical controller operating mode."
+        }
+      },
+      {
+        "case_id": "R006-V2",
+        "expected_rule": "R006",
+        "variant": "In-flight disarm in AUTO",
+        "detected": true,
+        "fired_rules": [
+          "R006"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 3.182,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0858",
+          "technique_name": "Change Operating Mode",
+          "tactic": "Impair Process Control",
+          "justification": "Unexpected flight-mode transitions, rapid oscillation, or in-flight disarm directly map to changing the cyber-physical controller operating mode."
+        }
+      },
+      {
+        "case_id": "R007-V1",
+        "expected_rule": "R007",
+        "variant": "Spoofed depleted LiPo 6.2V",
+        "detected": true,
+        "fired_rules": [
+          "R007"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 6.218,
+        "mitre_ics": {
+          "mapped": false,
+          "technique_id": null,
+          "technique_name": "No direct ICS ATT&CK technique mapped",
+          "tactic": "Unmapped (Hardware vs. Spoof Ambiguity)",
+          "justification": "Out-of-range battery voltage can reflect either a genuine power fault or spoofed SYS_STATUS/BATTERY_STATUS telemetry; without corroboration (e.g. T0856), mapping would overclaim attribution."
+        }
+      },
+      {
+        "case_id": "R007-V2",
+        "expected_rule": "R007",
+        "variant": "Over-voltage anomaly 24.5V",
+        "detected": true,
+        "fired_rules": [
+          "R007"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 4.702,
+        "mitre_ics": {
+          "mapped": false,
+          "technique_id": null,
+          "technique_name": "No direct ICS ATT&CK technique mapped",
+          "tactic": "Unmapped (Hardware vs. Spoof Ambiguity)",
+          "justification": "Out-of-range battery voltage can reflect either a genuine power fault or spoofed SYS_STATUS/BATTERY_STATUS telemetry; without corroboration (e.g. T0856), mapping would overclaim attribution."
+        }
+      },
+      {
+        "case_id": "R008-V1",
+        "expected_rule": "R008",
+        "variant": "MAV_CMD_DO_SET_HOME (179)",
+        "detected": true,
+        "fired_rules": [
+          "R008"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 5.2,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0855",
+          "technique_name": "Unauthorized Command Message",
+          "tactic": "Impair Process Control",
+          "justification": "Configuration commands (e.g. DO_SET_HOME, SET_MODE/config verbs) issued outside expected mission context map to unauthorized control commands."
+        }
+      },
+      {
+        "case_id": "R008-V2",
+        "expected_rule": "R008",
+        "variant": "MAV_CMD_DO_CHANGE_SPEED (178)",
+        "detected": true,
+        "fired_rules": [
+          "R008"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 11.642,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0855",
+          "technique_name": "Unauthorized Command Message",
+          "tactic": "Impair Process Control",
+          "justification": "Configuration commands (e.g. DO_SET_HOME, SET_MODE/config verbs) issued outside expected mission context map to unauthorized control commands."
+        }
+      },
+      {
+        "case_id": "R009-V1",
+        "expected_rule": "R009",
+        "variant": "Baro vs GPS altitude divergence (750m)",
+        "detected": true,
+        "fired_rules": [
+          "R009"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 10.877,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Cross-modal disagreement between GPS position/velocity/altitude and IMU/barometer indicates spoofed sensor reporting relative to physical inertia."
+        }
+      },
+      {
+        "case_id": "R009-V2",
+        "expected_rule": "R009",
+        "variant": "High IMU angular rate (1.6 rad/s ~ 92 deg/s)",
+        "detected": true,
+        "fired_rules": [
+          "R009"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 2.659,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Cross-modal disagreement between GPS position/velocity/altitude and IMU/barometer indicates spoofed sensor reporting relative to physical inertia."
+        }
+      },
+      {
+        "case_id": "R010-V1",
+        "expected_rule": "R010",
+        "variant": "time_boot_ms regression (-4000ms)",
+        "detected": true,
+        "fired_rules": [
+          "R010"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 4.812,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0856",
+          "technique_name": "Spoof Reporting Message",
+          "tactic": "Impair Process Control",
+          "justification": "Source-clock (time_boot_ms) or receive-timestamp regressions are consistent with replayed or out-of-order spoofed telemetry frames."
+        }
+      },
+      {
+        "case_id": "R011-V1",
+        "expected_rule": "R011",
+        "variant": "GNSS jamming (fix=1, sats=2)",
+        "detected": true,
+        "fired_rules": [
+          "R011"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 2.946,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0814",
+          "technique_name": "Denial of Service",
+          "tactic": "Inhibit Response Function",
+          "justification": "Loss of GPS fix/satellites (or implausible altitude range) aligns with GNSS jamming/denial inhibiting navigation; sensor-fault ambiguity remains noted."
+        }
+      },
+      {
+        "case_id": "R011-V2",
+        "expected_rule": "R011",
+        "variant": "Impossible altitude 15,000m",
+        "detected": true,
+        "fired_rules": [
+          "R011"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 7.092,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0814",
+          "technique_name": "Denial of Service",
+          "tactic": "Inhibit Response Function",
+          "justification": "Loss of GPS fix/satellites (or implausible altitude range) aligns with GNSS jamming/denial inhibiting navigation; sensor-fault ambiguity remains noted."
+        }
+      },
+      {
+        "case_id": "R012-V1",
+        "expected_rule": "R012",
+        "variant": "2.5s silent link dropout",
+        "detected": true,
+        "fired_rules": [
+          "R012"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 4.705,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0826",
+          "technique_name": "Loss of Availability",
+          "tactic": "Impact",
+          "justification": "Sustained telemetry silence (>1.0 s gap) degrades operator situational awareness and link availability."
+        }
+      },
+      {
+        "case_id": "R013-V1",
+        "expected_rule": "R013",
+        "variant": "Lateral mission drift >50m off plan",
+        "detected": true,
+        "fired_rules": [
+          "R009",
+          "R013"
+        ],
+        "cross_fired_rules": [
+          "R009"
+        ],
+        "processing_ms": 11.445,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0836",
+          "technique_name": "Modify Parameter",
+          "tactic": "Impair Process Control",
+          "justification": "Deviation (>50 m) from uploaded mission waypoints reflects altered navigation targets or hijacked route parameters (waypoint injection)."
+        }
+      },
+      {
+        "case_id": "R014-V1",
+        "expected_rule": "R014",
+        "variant": "FENCE_ENABLE flipped 0 -> 1",
+        "detected": true,
+        "fired_rules": [
+          "R014"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 8.653,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0836",
+          "technique_name": "Modify Parameter",
+          "tactic": "Impair Process Control",
+          "justification": "Runtime modification of safety-critical parameters (FENCE_ENABLE, RTL_ALT, FS_BATT_ENABLE) directly maps to Modify Parameter (also relates to T0838 Modify Alarm Settings when disabling failsafes)."
+        }
+      },
+      {
+        "case_id": "R014-V2",
+        "expected_rule": "R014",
+        "variant": "RTL_ALT modified 1500 -> 5000",
+        "detected": true,
+        "fired_rules": [
+          "R014"
+        ],
+        "cross_fired_rules": [],
+        "processing_ms": 2.293,
+        "mitre_ics": {
+          "mapped": true,
+          "technique_id": "T0836",
+          "technique_name": "Modify Parameter",
+          "tactic": "Impair Process Control",
+          "justification": "Runtime modification of safety-critical parameters (FENCE_ENABLE, RTL_ALT, FS_BATT_ENABLE) directly maps to Modify Parameter (also relates to T0838 Modify Alarm Settings when disabling failsafes)."
+        }
+      }
+    ]
+  },
+  "live_dvd_benign_baseline": {
+    "measured": true,
+    "duration_s": 30.0,
+    "capture_mode": "docker-bridge",
+    "events_observed": 406,
+    "total_alerts": 0,
+    "alerts_by_rule": {},
+    "fp_per_min": 0.0,
+    "fp_per_1000_events": 0.0,
+    "note": "Live idle/benign DVD capture with no attack injections during the window."
+  }
+}

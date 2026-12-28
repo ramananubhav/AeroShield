@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -10,6 +10,8 @@ import {
   Compass,
   Crosshair,
   ExternalLink,
+  FileCode2,
+  Fingerprint,
   Monitor,
   Network,
   Pause,
@@ -19,18 +21,28 @@ import {
   RotateCcw,
   Search,
   Server,
+  Settings,
   Shield,
+  ShieldAlert,
   Terminal,
   TrendingUp,
   type LucideIcon,
 } from "lucide-react";
 import { ActiveIncidentsView } from "./components/ActiveIncidentsView";
 import { ArkimeHuntingView } from "./components/ArkimeHuntingView";
+import { DigitalForensicsView } from "./components/DigitalForensicsView";
+import { FlightLifecycleView } from "./components/FlightLifecycleView";
+import { FlyWorkspaceView } from "./components/FlyWorkspaceView";
 import { LiveDvdSitesView } from "./components/LiveDvdSitesView";
+import { PlanWorkspaceView } from "./components/PlanWorkspaceView";
+import { RealtimeLogsView } from "./components/RealtimeLogsView";
 import { ReplayBenchmarkView } from "./components/ReplayBenchmarkView";
 import { RulesMissionView } from "./components/RulesMissionView";
 import { SiemOverviewView } from "./components/SiemOverviewView";
+import { SystemConfigView } from "./components/SystemConfigView";
+import { VulnerabilityAssessmentView } from "./components/VulnerabilityAssessmentView";
 import { useRealtimeIds } from "./hooks/useRealtimeIds";
+import { apiFetch } from "./utils/api";
 
 const MavproxyPlotterView = lazy(() =>
   import("./components/MavproxyPlotterView").then((m) => ({ default: m.MavproxyPlotterView }))
@@ -38,14 +50,21 @@ const MavproxyPlotterView = lazy(() =>
 
 type TabId =
   | "overview"
-  | "discover"
+  | "assessment"
+  | "forensics"
+  | "system_config"
+  | "plan"
+  | "fly"
+  | "flight_lifecycle"
+  | "realtime_logs"
   | "mavproxy"
+  | "dvd_live"
+  | "discover"
   | "incidents"
   | "sources"
   | "rules_mission"
   | "replay_bench"
   | "attacks"
-  | "dvd_live"
   | "ports";
 
 interface NavItem {
@@ -57,12 +76,19 @@ interface NavItem {
 
 const TAB_TITLES: Record<TabId, string> = {
   overview: "Security Overview",
+  assessment: "Vulnerability Assessment",
+  forensics: "Digital Forensics",
+  system_config: "System Configuration",
+  plan: "Mission Planner (Aswasth)",
+  fly: "Fly Console (Aswasth)",
+  flight_lifecycle: "Flight Lifecycle & Logs",
+  realtime_logs: "Live Monitoring & Logs",
   mavproxy: "Flight Sensor Plots",
   dvd_live: "Drone Simulator (8000)",
   discover: "Live Traffic Search",
-  incidents: "Active Incidents",
+  incidents: "Incident Investigation",
   sources: "Network Sources",
-  rules_mission: "Rules & Mission Plan",
+  rules_mission: "Threat Detection",
   replay_bench: "Replay & Benchmark",
   attacks: "Attack Simulator",
   ports: "Services & Controls",
@@ -80,6 +106,7 @@ export default function App() {
   // Tab sub-pan states so dense panels spread cleanly across dedicated canvases
   const [sourceFilterMode, setSourceFilterMode] = useState<"all" | "flagged">("all");
   const [attackFilterMode, setAttackFilterMode] = useState<"all" | "detected" | "ready">("all");
+  const [expandedAttackId, setExpandedAttackId] = useState<string | null>(null);
   const [portsPane, setPortsPane] = useState<"services" | "controls">("services");
 
   useEffect(() => {
@@ -116,6 +143,8 @@ export default function App() {
   const sources = data?.sources ?? [];
   const attacks = data?.attacks ?? [];
   const dvdPorts = data?.dvd_ports?.ports ?? [];
+  const telemetryLogs = data?.telemetry_logs ?? [];
+  const captureStatus = data?.capture || data?.status?.capture;
 
   // Show only port 8000 for HTTP web UI in service listing
   const displayPorts = useMemo(
@@ -144,25 +173,42 @@ export default function App() {
       title: "MONITOR",
       items: [
         { id: "overview", label: "Security Overview", icon: Activity },
+        { id: "realtime_logs", label: "Telemetry Logs", icon: Terminal, badge: telemetryLogs.length || undefined },
         { id: "mavproxy", label: "Flight Sensor Plots", icon: TrendingUp },
         { id: "dvd_live", label: "Drone Simulator (8000)", icon: Monitor },
-      ],
-    },
-    {
-      title: "INVESTIGATE",
-      items: [
-        { id: "discover", label: "Live Traffic Search", icon: Search, badge: alerts.length + events.length },
-        { id: "incidents", label: "Active Incidents", icon: AlertTriangle, badge: openIncidentsCount || undefined },
         { id: "sources", label: "Network Sources", icon: Network, badge: attackerIps.length || undefined },
       ],
     },
     {
-      title: "TEST & SYSTEM",
+      title: "SECURITY",
       items: [
-        { id: "rules_mission", label: "Rules & Mission Plan", icon: Compass, badge: `${(data?.rules || []).filter((r) => r.active).length}/14` },
-        { id: "replay_bench", label: "Replay & Benchmark", icon: BarChart3 },
+        { id: "assessment", label: "Vuln Assessment", icon: ShieldAlert },
+        { id: "rules_mission", label: "Threat Detection", icon: Shield, badge: `${(data?.rules || []).filter((r) => r.active).length}/14` },
+        { id: "incidents", label: "Incident Investigation", icon: AlertTriangle, badge: openIncidentsCount || undefined },
+        { id: "forensics", label: "Digital Forensics", icon: Fingerprint },
+      ],
+    },
+    {
+      title: "FLIGHT OPS",
+      items: [
+        {
+          id: "flight_lifecycle",
+          label: "Flight Lifecycle & Logs",
+          icon: Activity,
+          badge: data?.flight?.session_active ? "LIVE" : "IDLE",
+        },
+        { id: "plan", label: "Mission Planner", icon: Compass },
+        { id: "fly", label: "Fly Console", icon: Radio },
+      ],
+    },
+    {
+      title: "LAB & SYSTEM",
+      items: [
+        { id: "discover", label: "Live Traffic Search", icon: Search, badge: alerts.length + events.length },
         { id: "attacks", label: "Attack Simulator", icon: Crosshair, badge: `${detectedCount}/${attacks.length || 14}` },
+        { id: "replay_bench", label: "Replay & Benchmark", icon: BarChart3 },
         { id: "ports", label: "Services & Controls", icon: Server, badge: `${onlinePortsCount}/${displayPorts.length || 11}` },
+        { id: "system_config", label: "System Config", icon: Settings },
       ],
     },
   ];
@@ -175,7 +221,7 @@ export default function App() {
         opts.headers = { "Content-Type": "application/json" };
         opts.body = JSON.stringify(body);
       }
-      const res = await fetch(url, opts);
+      const res = await apiFetch(url, opts);
       const rawText = await res.text();
       let json: Record<string, unknown> = {};
       try {
@@ -310,6 +356,12 @@ export default function App() {
               </span>
             </div>
             <div className="flex items-center justify-between">
+              <span className="text-slate-400">Flight Session</span>
+              <span className={data?.flight?.session_active ? "font-mono font-semibold text-emerald-300" : "font-mono text-slate-400"}>
+                {data?.flight?.session_active ? "ACTIVE" : "NOT ACTIVE"}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
               <span className="text-slate-400">Flight Mode</span>
               <span className="font-mono text-sky-300">
                 {telemetry?.flight_mode || "Waiting"} · {telemetry?.armed ? "Armed" : "Safe"}
@@ -318,6 +370,12 @@ export default function App() {
             <div className="flex items-center justify-between">
               <span className="text-slate-400">Sensor Stream</span>
               <span className="font-mono text-slate-200">{data?.mavproxy?.status?.message_rate_hz ?? 0} Hz</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">TShark IDS</span>
+              <span className={captureStatus?.is_running ? "font-mono text-emerald-300" : "font-mono text-slate-500"}>
+                {captureStatus?.is_running ? `${captureStatus.dissect_rate_pps} pps` : "Stopped"}
+              </span>
             </div>
           </div>
         )}
@@ -383,6 +441,16 @@ export default function App() {
                   <div className="px-2.5 py-1 text-[10px] font-medium text-slate-400">
                     Updated {lastFrameAt ? new Date(lastFrameAt).toLocaleTimeString() : "—"}
                   </div>
+                  <button
+                    disabled={!!busyAction}
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      void postAction("Start TShark Wire Capture", "/api/ids/capture/start");
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-slate-200 hover:bg-slate-800/70 disabled:opacity-50"
+                  >
+                    <Terminal size={13} className="text-emerald-400" /> Restart TShark Wire IDS
+                  </button>
                   <button
                     disabled={!!busyAction}
                     onClick={() => {
@@ -459,13 +527,16 @@ export default function App() {
             <SiemOverviewView
               summary={summary}
               status={data?.status}
+              capture={captureStatus}
               mission={data?.mission}
               telemetry={telemetry}
+              flight={data?.flight}
               events={events}
               alerts={alerts}
               incidents={incidents}
               sources={sources}
               attacks={attacks}
+              telemetryLogs={telemetryLogs}
               history={history}
               onAcknowledge={(id) => void postAction(`Acknowledged alert`, `/api/ids/acknowledge/${id}`)}
               onFilterQuery={applySearchAndOpenDiscover}
@@ -473,9 +544,43 @@ export default function App() {
             />
           )}
 
-          {activeTab === "rules_mission" && (
-            <RulesMissionView rules={data?.rules || []} mission={data?.mission} />
+          {activeTab === "flight_lifecycle" && (
+            <FlightLifecycleView
+              flight={data?.flight}
+              telemetry={telemetry}
+              onNavigate={(tab) => setActiveTab(tab)}
+            />
           )}
+
+          {activeTab === "plan" && (
+            <PlanWorkspaceView telemetry={telemetry} events={events} onRefreshIds={() => void refreshNow()} />
+          )}
+
+          {activeTab === "fly" && (
+            <FlyWorkspaceView telemetry={telemetry} events={events} onRefreshIds={() => void refreshNow()} />
+          )}
+
+          {activeTab === "realtime_logs" && (
+            <RealtimeLogsView
+              logs={telemetryLogs}
+              capture={captureStatus}
+              telemetry={telemetry}
+              busyAction={busyAction}
+              onInspectInArkime={applySearchAndOpenDiscover}
+              onStartCapture={() => void postAction("Start TShark Capture", "/api/ids/capture/start")}
+              onStopCapture={() => void postAction("Stop TShark Capture", "/api/ids/capture/stop")}
+            />
+          )}
+
+          {activeTab === "rules_mission" && (
+            <RulesMissionView rules={data?.rules || []} mission={data?.mission} alerts={alerts} />
+          )}
+
+          {activeTab === "assessment" && <VulnerabilityAssessmentView />}
+
+          {activeTab === "forensics" && <DigitalForensicsView />}
+
+          {activeTab === "system_config" && <SystemConfigView />}
 
           {activeTab === "replay_bench" && <ReplayBenchmarkView />}
 
@@ -492,6 +597,7 @@ export default function App() {
             <Suspense fallback={<div className="soc-surface p-6 text-xs text-slate-400">Loading flight sensor plots...</div>}>
               <MavproxyPlotterView
                 mavproxy={data?.mavproxy}
+                flight={data?.flight}
                 alerts={alerts}
                 onAction={postAction}
                 busyAction={busyAction}
@@ -689,53 +795,101 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
-                    {visibleAttacks.map((atk) => (
-                      <tr key={atk.id} className="hover:bg-slate-800/40">
-                        <td className="px-4 py-3.5 font-mono font-bold text-white">{atk.rule_id}</td>
-                        <td className="px-4 py-3.5">
-                          <div className="font-semibold text-slate-100">{atk.name}</div>
-                          <div className="mt-0.5 text-[11px] text-slate-400">
-                            {atk.tactic} · {atk.target}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5 font-mono text-slate-300">{atk.origin}</td>
-                        <td className="px-4 py-3.5">
-                          {atk.detected ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-                              <CheckCircle2 size={12} /> Caught
-                            </span>
-                          ) : (
-                            <span className="rounded-full border border-sky-500/35 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-sky-300">
-                              Ready
-                            </span>
+                    {visibleAttacks.map((atk) => {
+                      const isExpanded = expandedAttackId === atk.id;
+                      return (
+                        <React.Fragment key={atk.id}>
+                          <tr className="hover:bg-slate-800/40">
+                            <td className="px-4 py-3.5 font-mono font-bold text-white">{atk.rule_id}</td>
+                            <td className="px-4 py-3.5">
+                              <div className="font-semibold text-slate-100">{atk.name}</div>
+                              <div className="mt-0.5 text-[11px] text-slate-400">
+                                {atk.tactic} · {atk.target}
+                              </div>
+                              {atk.dvd_vector && (
+                                <div className="mt-0.5 font-mono text-[10px] text-sky-400/90">
+                                  DVD Vector: {atk.dvd_vector}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-slate-300">{atk.origin}</td>
+                            <td className="px-4 py-3.5">
+                              {atk.detected ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                  <CheckCircle2 size={12} /> Caught
+                                </span>
+                              ) : (
+                                <span className="rounded-full border border-sky-500/35 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-sky-300">
+                                  Ready
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5 font-mono">
+                              <div className="flex flex-wrap gap-1.5">
+                                {atk.detected_source_ips.map((ip) => (
+                                  <button
+                                    key={ip}
+                                    onClick={() => applySearchAndOpenDiscover(`ip:${ip} rule:${atk.rule_id}`)}
+                                    className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-rose-200 hover:bg-rose-500/20"
+                                  >
+                                    {ip}
+                                  </button>
+                                ))}
+                                {atk.detected_source_ips.length === 0 && <span className="text-slate-500">—</span>}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-slate-200">{atk.alert_count}</td>
+                            <td className="px-4 py-3.5 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedAttackId(isExpanded ? null : atk.id)}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                                    isExpanded
+                                      ? "border-sky-400 bg-sky-500/15 text-sky-200"
+                                      : "border-slate-700 bg-slate-900 text-slate-300 hover:border-sky-400"
+                                  }`}
+                                  title="View official DVD vector & solution script"
+                                >
+                                  <FileCode2 size={12} /> Solution
+                                </button>
+                                <button
+                                  disabled={!!busyAction}
+                                  onClick={() => void postAction(`Test ${atk.rule_id}`, `/api/ids/dvd/attack/${atk.id}`)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                                >
+                                  <Play size={12} /> Run
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                          {isExpanded && (
+                            <tr>
+                              <td colSpan={7} className="bg-[#060b16] px-5 py-4">
+                                <div className="space-y-2.5 text-xs">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-semibold text-sky-300">
+                                      Official DVD Reference: {atk.dvd_title || atk.name} ({atk.dvd_vector || atk.id})
+                                    </span>
+                                    <span className="font-mono text-[11px] text-slate-400">
+                                      Target: {atk.target} · Rule: {atk.rule_id}
+                                    </span>
+                                  </div>
+                                  {atk.dvd_summary && (
+                                    <p className="text-slate-300">{atk.dvd_summary}</p>
+                                  )}
+                                  {atk.dvd_script && (
+                                    <pre className="max-h-56 overflow-auto rounded-xl border border-slate-800 bg-[#080f1e] p-3 font-mono text-[11px] leading-relaxed text-emerald-300">
+                                      {atk.dvd_script}
+                                    </pre>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
                           )}
-                        </td>
-                        <td className="px-4 py-3.5 font-mono">
-                          <div className="flex flex-wrap gap-1.5">
-                            {atk.detected_source_ips.map((ip) => (
-                              <button
-                                key={ip}
-                                onClick={() => applySearchAndOpenDiscover(`ip:${ip} rule:${atk.rule_id}`)}
-                                className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-rose-200 hover:bg-rose-500/20"
-                              >
-                                {ip}
-                              </button>
-                            ))}
-                            {atk.detected_source_ips.length === 0 && <span className="text-slate-500">—</span>}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5 font-mono text-slate-200">{atk.alert_count}</td>
-                        <td className="px-4 py-3.5 text-right">
-                          <button
-                            disabled={!!busyAction}
-                            onClick={() => void postAction(`Test ${atk.rule_id}`, `/api/ids/dvd/attack/${atk.id}`)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
-                          >
-                            <Play size={12} /> Run
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                        </React.Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -769,11 +923,65 @@ export default function App() {
               </div>
 
               {portsPane === "services" ? (
-                <div className="soc-surface p-6">
-                  <h2 className="mb-1 text-base font-semibold text-white">Connected Services &amp; Ports</h2>
-                  <p className="mb-5 text-xs text-slate-400">
-                    Port 8000 hosts the interactive simulator console; telemetry links feed AeroShield directly.
-                  </p>
+                <div className="space-y-6">
+                  <div className="soc-surface p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <h2 className="text-base font-semibold text-white">Independent DVD Bridge &amp; TShark Capture</h2>
+                        <p className="mt-0.5 text-xs text-slate-400">
+                          Passive wire dissection across{" "}
+                          <span className="font-mono text-sky-300">
+                            {captureStatus?.bridge_interface || data?.dvd_ports?.dvd_network?.bridge_interface || "br-simulator"}
+                          </span>{" "}
+                          ({captureStatus?.dvd_network?.subnet || "10.13.0.0/24"}) · Mode:{" "}
+                          <span className="font-mono text-emerald-300">{captureStatus?.mode || "stopped"}</span>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {captureStatus?.is_running ? (
+                          <button
+                            disabled={!!busyAction}
+                            onClick={() => void postAction("Stop TShark Capture", "/api/ids/capture/stop")}
+                            className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
+                          >
+                            Stop Capture
+                          </button>
+                        ) : (
+                          <button
+                            disabled={!!busyAction}
+                            onClick={() => void postAction("Start TShark Capture", "/api/ids/capture/start")}
+                            className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                          >
+                            Start TShark Capture
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setActiveTab("realtime_logs")}
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400"
+                        >
+                          Telemetry Logs →
+                        </button>
+                      </div>
+                    </div>
+
+                    {(data?.dvd_ports?.dvd_network?.containers || captureStatus?.dvd_network?.containers || []).length > 0 && (
+                      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        {(data?.dvd_ports?.dvd_network?.containers || captureStatus?.dvd_network?.containers || []).map((c) => (
+                          <div key={c.id || c.name} className="soc-surface-muted p-3.5 text-xs">
+                            <div className="font-semibold text-white">{c.name}</div>
+                            <div className="mt-1 font-mono text-sky-300">{c.ip}</div>
+                            <div className="mt-1 truncate text-[11px] text-slate-400">{c.status || c.role}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="soc-surface p-6">
+                    <h2 className="mb-1 text-base font-semibold text-white">Connected Services &amp; Ports</h2>
+                    <p className="mb-5 text-xs text-slate-400">
+                      Port 8000 hosts the interactive simulator console; telemetry links feed AeroShield directly.
+                    </p>
                   <div className="overflow-x-auto rounded-xl border border-slate-800/80">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-[#080f1e] text-[11px] font-semibold text-slate-400">
@@ -835,6 +1043,7 @@ export default function App() {
                       </tbody>
                     </table>
                   </div>
+                </div>
                 </div>
               ) : (
                 <div className="soc-surface p-6">

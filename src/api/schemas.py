@@ -46,6 +46,10 @@ class EventIngestRequest(BaseModel):
     component_id: int = 1
     message_type: str = "UNKNOWN"
 
+    # S2-01 transport direction (accepted for schema compatibility; live
+    # direction is proven strictly by the ingress listener, never REST input).
+    direction: str = "UNKNOWN"
+
     gps_quality: Optional[Dict] = None
     battery: Optional[Dict] = None
     command: Optional[Dict] = None

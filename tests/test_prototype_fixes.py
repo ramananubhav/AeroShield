@@ -595,3 +595,157 @@ def test_arkime_query_compiles_and_filters_tshark_packets():
     assert body["packets"][0]["src_ip"] == "10.13.0.4"
     assert len(body["sessions"]) == 1
     assert body["spi_facets"]["ip.src"][0]["value"] == "10.13.0.4"
+
+
+def test_dvd_attack_catalog_includes_official_solutions():
+    """Verify every scenario in /api/ids/dvd/attacks carries official DVD vector and solution metadata."""
+    from fastapi.testclient import TestClient
+    from src.main import app
+    from src.api.routes import set_service
+    from src.core.ids_service import IDSService
+
+    svc = IDSService()
+    set_service(svc)
+    client = TestClient(app)
+
+    res = client.get("/api/ids/dvd/attacks")
+    assert res.status_code == 200
+    attacks = res.json()["attacks"]
+    assert len(attacks) == 14
+    for atk in attacks:
+        assert atk.get("dvd_vector", "").endswith(".yaml")
+        assert atk.get("dvd_title")
+        assert atk.get("dvd_summary")
+        assert len(atk.get("dvd_script", "")) > 20
+
+
+def test_tshark_ek_parsing_dedup_and_realtime_logs():
+    """Verify TShark EK MAVLink normalization, cross-hop dedup, and realtime_logs APIs."""
+    import json
+    from fastapi.testclient import TestClient
+    from src.main import app
+    from src.api.routes import set_service
+    from src.core.ids_service import IDSService
+    from src.ingestion.tshark_stream import TSharkLiveStream, parse_tshark_ek_line
+
+    # 1. Verify SCALED_PRESSURE -> baro_alt -> GLOBAL_POSITION_INT enrichment and R001/R008/R014 payloads
+    baro_line = json.dumps({
+        "layers": {
+            "frame": {"frame_frame_time_epoch": "1700001000.0", "frame_frame_len": "48"},
+            "ip": {"ip_ip_src": "10.13.0.3", "ip_ip_dst": "10.13.0.1"},
+            "udp": {"udp_udp_srcport": "39355", "udp_udp_dstport": "14550"},
+            "mavlink_proto": {
+                "mavlink_proto_mavlink_proto_msgid": "29",
+                "mavlink_proto_mavlink_proto_sysid": "1",
+                "mavlink_proto_mavlink_proto_compid": "1",
+                "mavlink_proto_mavlink_proto_sequence": "10",
+                "mavlink_proto_mavlink_proto_SCALED_PRESSURE_press_abs": "1013.25",
+                "mavlink_proto_mavlink_proto_SCALED_PRESSURE_temperature": "2500",
+            },
+        }
+    })
+    baro_res = parse_tshark_ek_line(baro_line)
+    assert len(baro_res) == 1
+    assert baro_res[0]["event"] is None
+    assert abs(baro_res[0]["baro_alt"] - 0.0) < 0.01
+    assert baro_res[0]["tap_msg"][0] == "SCALED_PRESSURE"
+
+    gps_line = json.dumps({
+        "layers": {
+            "frame": {"frame_frame_time_epoch": "1700001001.0", "frame_frame_len": "72"},
+            "ip": {"ip_ip_src": "10.13.0.5", "ip_ip_dst": "10.13.0.1"},
+            "udp": {"udp_udp_srcport": "44444", "udp_udp_dstport": "14550"},
+            "mavlink_proto": {
+                "mavlink_proto_mavlink_proto_msgid": "33",
+                "mavlink_proto_mavlink_proto_sysid": "1",
+                "mavlink_proto_mavlink_proto_compid": "1",
+                "mavlink_proto_mavlink_proto_sequence": "11",
+                "mavlink_proto_mavlink_proto_GLOBAL_POSITION_INT_lat": "372418609",
+                "mavlink_proto_mavlink_proto_GLOBAL_POSITION_INT_lon": "-1157969170",
+                "mavlink_proto_mavlink_proto_GLOBAL_POSITION_INT_alt": "500000",
+                "mavlink_proto_mavlink_proto_GLOBAL_POSITION_INT_relative_alt": "50000",
+                "mavlink_proto_mavlink_proto_GLOBAL_POSITION_INT_vx": "150",
+                "mavlink_proto_mavlink_proto_GLOBAL_POSITION_INT_vy": "-50",
+                "mavlink_proto_mavlink_proto_GLOBAL_POSITION_INT_vz": "0",
+                "mavlink_proto_mavlink_proto_GLOBAL_POSITION_INT_hdg": "9000",
+            },
+        }
+    })
+    gps_res = parse_tshark_ek_line(gps_line, cached_baro_alt=12.5)
+    ev = gps_res[0]["event"]
+    assert ev is not None
+    assert ev.event_type == "GPS_POSITION"
+    assert abs(ev.position["lat"] - 37.2418609) < 1e-6
+    assert abs(ev.position["alt"] - 500.0) < 0.01
+    assert ev.raw_payload["baro_alt"] == 12.5
+    assert ev.raw_payload["_source_ip"] == "10.13.0.5"
+
+    # Multi-PDU TCP segment case (list of mavlink_proto layers)
+    tcp_multi = json.dumps({
+        "layers": {
+            "frame": {"frame_frame_time_epoch": "1700001002.0", "frame_frame_len": "110"},
+            "ip": {"ip_ip_src": "10.13.0.4", "ip_ip_dst": "10.13.0.3"},
+            "tcp": {"tcp_tcp_srcport": "51112", "tcp_tcp_dstport": "5760"},
+            "mavlink_proto": [
+                {
+                    "mavlink_proto_mavlink_proto_msgid": "76",
+                    "mavlink_proto_mavlink_proto_sysid": "255",
+                    "mavlink_proto_mavlink_proto_compid": "0",
+                    "mavlink_proto_mavlink_proto_sequence": "1",
+                    "mavlink_proto_mavlink_proto_COMMAND_LONG_command": "179",
+                },
+                {
+                    "mavlink_proto_mavlink_proto_msgid": "22",
+                    "mavlink_proto_mavlink_proto_sysid": "1",
+                    "mavlink_proto_mavlink_proto_compid": "1",
+                    "mavlink_proto_mavlink_proto_sequence": "2",
+                    "mavlink_proto_mavlink_proto_PARAM_VALUE_param_id": "FENCE_ENABLE\x00",
+                    "mavlink_proto_mavlink_proto_PARAM_VALUE_param_value": "1.0",
+                },
+            ],
+        }
+    })
+    tcp_items = parse_tshark_ek_line(tcp_multi)
+    assert len(tcp_items) == 2
+    assert tcp_items[0]["event"].command["command"] == 179
+    assert tcp_items[0]["wire_meta"]["proto"] == "TCP"
+    assert tcp_items[1]["event"].raw_payload["param_name"] == "FENCE_ENABLE"
+
+    # 2. Verify cross-destination multicast dedup drops replicas across ports while preserving same-dst floods
+    stream = TSharkLiveStream()
+    meta_a = {"src_ip": "10.13.0.3", "dst_ip": "10.13.0.1", "dst_port": 14550, "sysid": 1, "compid": 1, "msgid": 0, "seq": 42}
+    meta_b = {"src_ip": "10.13.0.3", "dst_ip": "10.13.0.4", "dst_port": 14555, "sysid": 1, "compid": 1, "msgid": 0, "seq": 42}
+    assert stream._should_dedup(meta_a) is False
+    assert stream._should_dedup(meta_b) is True
+    assert stream._should_dedup(meta_a) is False  # same destination allowed (preserves DoS flood)
+
+    # 3. Verify IDSService realtime_logs storage, rule matching, and REST/WS/export endpoints
+    svc = IDSService()
+    svc.engine.throttle_disabled = True
+    set_service(svc)
+    client = TestClient(app)
+
+    svc._process_event(tcp_items[0]["event"])
+    logs_res = client.get("/api/ids/telemetry/logs?limit=20")
+    assert logs_res.status_code == 200
+    rows = logs_res.json()["logs"]
+    assert len(rows) >= 1
+    assert rows[-1]["src_ip"] == "10.13.0.4"
+    assert rows[-1]["proto"] == "TCP"
+    assert "R008" in rows[-1]["alert_rule_ids"]
+
+    csv_export = client.get("/api/ids/telemetry/logs/export?fmt=csv&alerts_only=true")
+    assert csv_export.status_code == 200
+    assert "R008" in csv_export.text
+
+    cap_res = client.get("/api/ids/capture/status")
+    assert cap_res.status_code == 200
+    assert "mode" in cap_res.json()
+
+    with client.websocket_connect("/api/ids/ws") as ws:
+        ws_frame = ws.receive_json()
+        assert "capture" in ws_frame
+        assert "telemetry_logs" in ws_frame
+        assert len(ws_frame["telemetry_logs"]) >= 1
+
+

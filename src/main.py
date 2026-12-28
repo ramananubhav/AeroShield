@@ -12,8 +12,10 @@ from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
 
 from src.api.routes import router, set_service
+from src.api.platform_routes import platform_router
 from src.api.dvd_proxy import proxy_router
 from src.core.ids_service import IDSService
+from src.security.auth import get_cors_origins
 
 
 @asynccontextmanager
@@ -34,9 +36,9 @@ app = FastAPI(title="AERO-SHIELD IDS", version="1.0.0", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=get_cors_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -52,6 +54,7 @@ async def add_cache_headers(request: Request, call_next):
     return response
 
 app.include_router(router)
+app.include_router(platform_router)
 app.include_router(proxy_router)
 
 

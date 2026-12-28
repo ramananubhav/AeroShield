@@ -35,6 +35,8 @@ class CyberPhysicalDetector:
 
         self.feature_extractor = FeatureExtractor()
         self._flat_attitude_streak = 0
+        self._prev_speed: Optional[float] = None
+        self._prev_speed_time: float = 0.0
     
     def check(self, event: UAVEvent, state: UAVState) -> List[DetectionResult]:
         """Run all cyber-physical consistency checks."""
@@ -44,18 +46,29 @@ class CyberPhysicalDetector:
         # R009: GPS/IMU disagreement
         # Compare GPS-derived speed with IMU-derived motion
         if features.get("speed_total") is not None and state.last_attitude:
-            gps_speed = features.get("speed_horizontal", 0)
+            gps_speed = features.get("speed_horizontal", 0.0)
+            now = event.timestamp
+            a_long = 0.0
+            if self._prev_speed is not None and self._prev_speed_time > 0:
+                dt = now - self._prev_speed_time
+                if 0.05 <= dt <= 2.0:
+                    a_long = (gps_speed - self._prev_speed) / dt
+            self._prev_speed = gps_speed
+            self._prev_speed_time = now
+
             # If GPS shows high speed but attitude doesn't show corresponding motion
             if gps_speed > self.gps_imu_threshold and features.get("position_speed", 0) >= 5.0:
-                # Check if pitch or roll reflects this horizontal motion
-                pitch = abs(state.last_attitude.get("pitch", 0))
-                roll = abs(state.last_attitude.get("roll", 0))
-                tilt = max(pitch, roll)
+                # Total tilt (pitch & roll) with deceleration flare gating (stage3-final)
+                pitch = abs(state.last_attitude.get("pitch", 0.0))
+                roll = abs(state.last_attitude.get("roll", 0.0))
+                total_tilt = math.sqrt(pitch ** 2 + roll ** 2)
 
                 # At high speed, we expect some attitude change
                 expected_pitch = math.degrees(math.atan2(gps_speed, 100))  # rough estimate
 
-                if tilt < expected_pitch * 0.1:  # Very little attitude change
+                if a_long < -0.3 or total_tilt >= expected_pitch * 0.1:
+                    self._flat_attitude_streak = 0
+                else:
                     self._flat_attitude_streak += 1
                     if self._flat_attitude_streak >= 3:
                         results.append(DetectionResult(
@@ -64,21 +77,25 @@ class CyberPhysicalDetector:
                             category="NAVIGATION",
                             confidence=0.85,
                             description=f"GPS/IMU disagreement: GPS speed {gps_speed:.1f} m/s "
-                                       f"but IMU pitch only {pitch:.1f}°",
+                                       f"but IMU tilt only {total_tilt:.1f}° (pitch {pitch:.1f}°, roll {roll:.1f}°)",
                             indicators=[
                                 f"GPS horizontal speed: {gps_speed:.1f} m/s",
                                 f"IMU pitch: {pitch:.1f}°",
                                 f"IMU roll: {roll:.1f}°",
+                                f"Total tilt: {total_tilt:.1f}°",
+                                f"Longitudinal accel: {a_long:.2f} m/s²",
                                 f"Expected pitch: ~{expected_pitch:.1f}°",
+                                f"Inconsistency epochs: {self._flat_attitude_streak}",
                             ],
                             evidence={
                                 "gps_speed": gps_speed,
                                 "pitch": pitch,
                                 "roll": roll,
+                                "total_tilt": total_tilt,
+                                "a_long": a_long,
+                                "epochs": self._flat_attitude_streak,
                             },
                         ))
-                else:
-                    self._flat_attitude_streak = 0
             else:
                 self._flat_attitude_streak = 0
         
@@ -148,6 +165,10 @@ class CyberPhysicalDetector:
                 rollspeed = state.last_attitude.get("rollspeed", 0)
                 pitchspeed = state.last_attitude.get("pitchspeed", 0)
                 yawspeed = state.last_attitude.get("yawspeed", 0)
+                if (event.raw_payload or {}).get("imu_rates_unit") == "rad/s":
+                    rollspeed = math.degrees(rollspeed)
+                    pitchspeed = math.degrees(pitchspeed)
+                    yawspeed = math.degrees(yawspeed)
                 imu_magnitude = math.sqrt(rollspeed ** 2 + pitchspeed ** 2 + yawspeed ** 2)
                 if imu_magnitude > self.imu_magnitude_threshold:
                     results.append(DetectionResult(
@@ -225,3 +246,5 @@ class CyberPhysicalDetector:
         """Reset cyber-physical detector state."""
         self.feature_extractor.reset()
         self._flat_attitude_streak = 0
+        self._prev_speed = None
+        self._prev_speed_time = 0.0

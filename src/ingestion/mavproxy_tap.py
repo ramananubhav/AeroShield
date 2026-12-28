@@ -241,6 +241,60 @@ class MAVProxyTelemetryTap:
             return 0.0
         return round(44330.0 * (1.0 - (press_hpa / 1013.25) ** 0.1903), 3)
 
+    def _append_tlog_raw(self, raw_mav: bytes, timestamp: float) -> None:
+        if not raw_mav:
+            return
+        try:
+            if self._tlog_file is None:
+                self.tlog_path.parent.mkdir(parents=True, exist_ok=True)
+                mode = "wb" if (self.tlog_path.exists() and self.tlog_path.stat().st_size > 15 * 1024 * 1024) else "ab"
+                self._tlog_file = open(self.tlog_path, mode)
+                if mode == "wb":
+                    self.tlog_bytes = 0
+            frame = struct.pack(">Q", int(timestamp * 1_000_000)) + bytes(raw_mav)
+            self._tlog_file.write(frame)
+            self.tlog_bytes += len(frame)
+            if self.message_count % 50 == 0:
+                self._tlog_file.flush()
+        except Exception:
+            pass
+
+    def ingest_normalized(
+        self,
+        mtype: str,
+        data: dict,
+        timestamp: Optional[float] = None,
+        raw_mav: Optional[bytes] = None,
+    ) -> None:
+        """Record a pre-parsed MAVLink channel sample (e.g. from TSharkLiveStream)."""
+        now = float(timestamp if timestamp is not None else time.time())
+        if self.start_time is None:
+            self.start_time = now
+        self.is_running = True
+        t_rel = round(now - self.start_time, 3)
+
+        with self._lock:
+            self.message_count += 1
+            self.last_message_time = now
+            self.msg_type_counts[mtype] = self.msg_type_counts.get(mtype, 0) + 1
+            self._recent_wall.append(now)
+            cutoff = now - 5.0
+            while self._recent_wall and self._recent_wall[0] < cutoff:
+                self._recent_wall.popleft()
+
+            if mtype == "HEARTBEAT":
+                mode = str(data.get("mode") or "UNKNOWN")
+                armed = bool(data.get("armed"))
+                self._last_heartbeat_state = {"mode": mode, "armed": armed}
+                if mode != self._last_mode:
+                    self._last_mode = mode
+                    self.mode_events.append({"t": t_rel, "ts": now, "mode": mode, "armed": armed})
+            elif mtype in self.series:
+                self.series[mtype].append({"t": t_rel, "ts": now, **data})
+
+            if raw_mav:
+                self._append_tlog_raw(raw_mav, now)
+
     def ingest_mavlink_message(self, msg: Any, timestamp: Optional[float] = None) -> None:
         """Record one pymavlink message into the real-time time-series channels."""
         now = float(timestamp if timestamp is not None else time.time())

@@ -56,6 +56,11 @@ class UAVEvent:
     raw_payload: Optional[dict] = None
     evidence_id: str = ""
 
+    # Transport direction (S2-01 uplink mirroring). Proven by ingress socket,
+    # never by sysid: "DOWNSTREAM" = vehicle -> IDS, "UPSTREAM" = GCS -> vehicle
+    # mirror, "UNKNOWN" = no transport claim (scenarios, replay, REST ingest, bridge tap).
+    direction: str = "UNKNOWN"
+
 
 @dataclass
 class UAVState:

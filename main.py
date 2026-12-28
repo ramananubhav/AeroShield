@@ -266,18 +266,21 @@ def run_live_api(connection_string: str = None):
     service = IDSService()
     set_service(service)
 
-    # Start live monitoring if connection string provided (defaults to DVD tap)
-    default_conn = config.dvd.get("default_ids_connection") or config.get(
-        "ingestion", "mavlink", "connection", default="udp:0.0.0.0:14550"
-    )
-    conn = connection_string or default_conn
-    print(f"  Starting live monitoring on: {conn}")
-    result = service.start_monitoring(conn)
-    print(f"  Status: {result['status']}")
+    # Start live wire-level TShark capture against independent DVD (Docker bridge + UDP fallback)
     wire_res = service.wire_dvd_telemetry()
     print(f"  DVD feed wired: {wire_res.get('status')}")
-    mp_res = service.start_mavproxy_tap(launch_container_mavproxy=False)
-    print(f"  MAVProxy telemetry tap: udp:0.0.0.0:14552 (native mavlink-routerd active)")
+    if connection_string and not str(connection_string).startswith("tshark:"):
+        print(f"  Starting explicit MAVLink monitoring on: {connection_string}")
+        result = service.start_monitoring(connection_string)
+        print(f"  Status: {result['status']}")
+        mp_res = service.start_mavproxy_tap(launch_container_mavproxy=False)
+        print(f"  MAVProxy telemetry tap: {mp_res.get('listen_conn')} (running={mp_res.get('is_running')})")
+    else:
+        cap_res = service.start_tshark_capture(prefer_bridge=True)
+        print(
+            f"  TShark wire IDS capture: mode={cap_res.get('mode')} "
+            f"bridge={cap_res.get('bridge_interface')} udp={cap_res.get('bound_udp_ports')}"
+        )
     print()
 
     # Print wired DVD serving ports if configured

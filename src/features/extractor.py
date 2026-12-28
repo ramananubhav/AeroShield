@@ -71,6 +71,10 @@ class Normalizer:
                 self.state.last_velocity_time = event.timestamp
                 
         elif event.event_type == "HEARTBEAT":
+            # S2-01: UAVState tracks the vehicle. GCS heartbeats arriving on a
+            # transport-proven uplink mirror must not overwrite vehicle state.
+            if getattr(event, "direction", "UNKNOWN") == "UPSTREAM":
+                return
             self.state.flight_mode = event.flight_mode
             self.state.armed = event.armed
             self.state.last_heartbeat_time = event.timestamp

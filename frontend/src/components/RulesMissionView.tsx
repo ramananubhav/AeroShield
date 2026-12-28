@@ -1,20 +1,32 @@
 import React, { useState } from "react";
-import { CheckCircle2, Compass, ShieldCheck } from "lucide-react";
-import type { MissionState, RuleStatus } from "../types/soc";
+import { AlertTriangle, CheckCircle2, Compass, ShieldCheck } from "lucide-react";
+import type { MissionState, RuleStatus, SecurityAlert } from "../types/soc";
 
 interface Props {
   rules: RuleStatus[];
   mission?: MissionState;
+  alerts?: SecurityAlert[];
 }
 
-export const RulesMissionView: React.FC<Props> = ({ rules, mission }) => {
-  const [pane, setPane] = useState<"rules" | "mission">("rules");
+export const RulesMissionView: React.FC<Props> = ({ rules, mission, alerts = [] }) => {
+  const [pane, setPane] = useState<"detections" | "rules" | "mission">("detections");
   const waypoints = mission?.waypoints || [];
+  const levelForRule = (ruleId: string) => rules.find((r) => r.rule_id === ruleId)?.level || "—";
 
   return (
     <div className="space-y-6">
       <div className="soc-surface flex flex-wrap items-center justify-between gap-3 p-5">
         <div className="soc-pill-tabs">
+          <button
+            onClick={() => setPane("detections")}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+              pane === "detections"
+                ? "bg-sky-500 text-slate-950"
+                : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-200"
+            }`}
+          >
+            <AlertTriangle size={14} /> Live Detections ({alerts.length})
+          </button>
           <button
             onClick={() => setPane("rules")}
             className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
@@ -42,7 +54,61 @@ export const RulesMissionView: React.FC<Props> = ({ rules, mission }) => {
         </span>
       </div>
 
-      {pane === "rules" ? (
+      {pane === "detections" ? (
+        <div className="soc-surface p-6">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-semibold text-white">Threat Detections (L0–L3)</h2>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Real-time rule hits with detection level, severity, confidence, explanation, and supporting source/evidence metadata.
+              </p>
+            </div>
+            <span className="font-mono text-xs text-slate-400">{alerts.length} event(s)</span>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-800/80">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#080f1e] text-[11px] font-semibold text-slate-400">
+                <tr>
+                  <th className="px-3 py-2.5">Rule / Level</th>
+                  <th className="px-3 py-2.5">Severity / Conf</th>
+                  <th className="px-3 py-2.5">Explanation</th>
+                  <th className="px-3 py-2.5">Source Evidence</th>
+                  <th className="px-3 py-2.5 text-right">Time</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {alerts.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
+                      No threats detected yet. Monitoring live DVD telemetry streams.
+                    </td>
+                  </tr>
+                ) : (
+                  alerts.slice(0, 80).map((a) => (
+                    <tr key={a.alert_id} className="hover:bg-slate-800/40">
+                      <td className="whitespace-nowrap px-3 py-2.5 font-mono">
+                        <div className="font-bold text-white">{a.rule_id}</div>
+                        <div className="text-[10px] text-sky-400">Level {levelForRule(a.rule_id)} · {a.category}</div>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px]">
+                        <span className="text-orange-300">{a.severity}</span>
+                        <div className="text-[10px] text-slate-400">{Math.round((a.confidence || 0) * 100)}% conf</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-200">{a.description}</td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-400">
+                        {a.supporting_data?.source_ip || "—"} {a.supporting_data?.source_host ? `(${a.supporting_data.source_host})` : ""}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[11px] text-slate-400">
+                        {new Date(a.timestamp * 1000).toLocaleTimeString()}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : pane === "rules" ? (
         <div className="soc-surface p-6">
           <div className="mb-4 flex items-center justify-between">
             <div>

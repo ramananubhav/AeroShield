@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Plotly from "plotly.js-dist-min";
 import { Download, LayoutGrid, Layers, Maximize2, Play, Radio, Square, TrendingUp } from "lucide-react";
-import type { MAVProxyTelemetryPayload, SecurityAlert } from "../types/soc";
+import type { FlightStateSnapshot, MAVProxyTelemetryPayload, SecurityAlert } from "../types/soc";
 
 interface Props {
   mavproxy?: MAVProxyTelemetryPayload;
+  flight?: FlightStateSnapshot;
   alerts: SecurityAlert[];
   onAction: (label: string, url: string, body?: unknown) => Promise<void>;
   busyAction: string;
@@ -155,7 +156,7 @@ const PRESETS: { id: string; label: string; channels: string[] }[] = [
   { id: "ekf", label: "Vibration & EKF Variance", channels: ["VIBRATION.vibe_x", "VIBRATION.vibe_y", "VIBRATION.vibe_z", "EKF_STATUS_REPORT.pos_horiz_var"] },
 ];
 
-export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, alerts, onAction, busyAction }) => {
+export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, flight, alerts, onAction, busyAction }) => {
   const [viewMode, setViewMode] = useState<"subplots" | "overlay">("subplots");
   const [selectedChannels, setSelectedChannels] = useState<string[]>(PRESETS[0].channels);
   const [showModeAnnotations, setShowModeAnnotations] = useState<boolean>(true);
@@ -430,6 +431,16 @@ export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, alerts, onActio
           </a>
         </div>
       </div>
+
+      {flight && !flight.session_active && (
+        <div className="rounded-xl border border-slate-700/80 bg-slate-900/70 px-4 py-3 text-xs text-slate-300">
+          <strong className="font-mono text-white">DRONE STATUS: {flight.display_status}</strong> ·{" "}
+          <span className="font-mono text-slate-400">FLIGHT SESSION: NOT ACTIVE</span> —{" "}
+          No active flight session. Telemetry collection is waiting for drone arming. (
+          <span className="font-mono text-emerald-300">{flight.telemetry_metrics?.idle_suppressed_count ?? 0}</span>{" "}
+          routine idle packets suppressed; security IDS remains active.)
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
         <aside className="max-h-[700px] overflow-y-auto rounded-xl border border-socborder bg-soccard p-3.5 xl:col-span-3">

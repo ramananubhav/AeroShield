@@ -39,7 +39,7 @@ export function useRealtimeIds() {
 
   const fetchHttpSnapshot = useCallback(async () => {
     try {
-      const [sumR, statR, telR, evtR, altR, incR, srcR, atkR, rulR, misR, dvdR, mpR] = await Promise.all([
+      const [sumR, statR, telR, evtR, altR, incR, srcR, atkR, rulR, misR, dvdR, mpR, logR, fltR] = await Promise.all([
         fetch("/api/ids/soc/summary").then((r) => r.json()),
         fetch("/api/ids/status").then((r) => r.json()),
         fetch("/api/ids/telemetry").then((r) => r.json()),
@@ -52,11 +52,15 @@ export function useRealtimeIds() {
         fetch("/api/ids/mission").then((r) => r.json()),
         fetch("/api/ids/dvd/ports").then((r) => r.json()),
         fetch("/api/ids/mavproxy/telemetry?limit=240").then((r) => r.json()),
+        fetch("/api/ids/telemetry/logs?limit=150").then((r) => r.json()),
+        fetch("/api/flight/state").then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined),
       ]);
       pushSample({
         summary: sumR,
         status: statR,
+        capture: statR?.capture,
         telemetry: telR,
+        flight: fltR,
         events: evtR.events || [],
         alerts: altR.alerts || [],
         incidents: incR.incidents || [],
@@ -66,6 +70,7 @@ export function useRealtimeIds() {
         mission: misR,
         dvd_ports: dvdR,
         mavproxy: mpR,
+        telemetry_logs: logR.logs || [],
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to reach IDS API");

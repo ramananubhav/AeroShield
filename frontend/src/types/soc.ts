@@ -119,12 +119,81 @@ export interface DVDAttackSpec {
   origin: string;
   container: string;
   target: string;
+  dvd_vector?: string;
+  dvd_title?: string;
+  dvd_summary?: string;
+  dvd_script?: string;
   detected: boolean;
   alert_count: number;
   detected_source_ips: string[];
   latest_source_ip?: string | null;
   latest_source_host?: string | null;
   latest_alert_time?: number | null;
+}
+
+export interface DVDContainerInfo {
+  id: string;
+  name: string;
+  ip: string;
+  mac?: string;
+  role: string;
+  image?: string;
+  status?: string;
+}
+
+export interface DVDNetworkDiscovery {
+  available: boolean;
+  network_name: string;
+  network_id?: string;
+  bridge_interface?: string | null;
+  bridge_exists?: boolean;
+  subnet?: string;
+  gateway?: string;
+  capture_image?: string | null;
+  containers?: DVDContainerInfo[];
+}
+
+export interface CaptureStatus {
+  is_running: boolean;
+  mode: "docker-bridge" | "udp-multiport" | "stopped" | string;
+  bridge_interface?: string | null;
+  docker_image?: string | null;
+  bound_udp_ports: number[];
+  packets_captured: number;
+  frames_dissected: number;
+  frames_deduped: number;
+  events_emitted: number;
+  dissect_rate_pps: number;
+  proto_counts: Record<string, number>;
+  last_packet_time?: number | null;
+  last_error?: string | null;
+  active_source?: string | null;
+  dvd_network?: DVDNetworkDiscovery;
+}
+
+export interface RealtimeLogEntry {
+  seq: number;
+  ts: number;
+  source: string;
+  src_ip: string;
+  src_port: number;
+  dst_ip: string;
+  dst_port: number;
+  src_host: string;
+  proto: string;
+  magic: string;
+  msgid?: number | null;
+  msg_seq?: number | null;
+  raw_len: number;
+  sysid: number;
+  compid: number;
+  msg_type: string;
+  event_type: string;
+  summary: string;
+  alert_ids: string[];
+  alert_rule_ids: string[];
+  highest_severity?: Severity | null;
+  fields?: Record<string, unknown>;
 }
 
 export interface DVDPortSpec {
@@ -143,6 +212,7 @@ export interface DVDStatusPayload {
   simulator_url: string;
   companion_url: string;
   active_ids_source?: string | null;
+  dvd_network?: DVDNetworkDiscovery;
 }
 
 export interface SOCSummary {
@@ -227,6 +297,7 @@ export interface StatusPayload {
   flight_state: string;
   listener_uptime: number;
   listener_stats?: ListenerStats;
+  capture?: CaptureStatus;
 }
 
 export interface ReplayScenarioItem {
@@ -271,10 +342,144 @@ export interface BenchmarkPayload {
   total_fn: number;
 }
 
+export interface FlightTelemetrySample {
+  timestamp: number;
+  flight_mode?: string | null;
+  armed: boolean;
+  lat?: number | null;
+  lon?: number | null;
+  alt_amsl?: number | null;
+  rel_alt?: number | null;
+  groundspeed?: number | null;
+  climb_rate?: number | null;
+  heading?: number | null;
+  voltage?: number | null;
+  current_waypoint?: number | null;
+}
+
+export interface FlightEventRecord {
+  event_id: string;
+  session_id?: string | null;
+  drone_id: string;
+  timestamp: number;
+  timestamp_iso?: string | null;
+  event_type: string;
+  from_state?: string | null;
+  to_state?: string | null;
+  source: string;
+  system_id?: number | null;
+  severity: string;
+  rule_id?: string | null;
+  evidence_id?: string | null;
+  summary: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface FlightSession {
+  session_id: string;
+  drone_id: string;
+  state: string;
+  active: boolean;
+  completed: boolean;
+  incomplete_reason?: string;
+  start_time: number;
+  start_time_iso?: string | null;
+  end_time?: number | null;
+  end_time_iso?: string | null;
+  duration_s: number;
+  initial_mode: string;
+  current_mode: string;
+  max_alt_m: number;
+  max_speed_ms: number;
+  distance_m: number;
+  telemetry_count: number;
+  event_count: number;
+  alert_count: number;
+  peak_risk_score: number;
+  milestones?: Record<string, number | null | undefined>;
+}
+
+export interface FlightStateSnapshot {
+  drone_id: string;
+  state: string;
+  display_status: string;
+  session_active: boolean;
+  session_id?: string | null;
+  session_label: "ACTIVE" | "NOT ACTIVE" | string;
+  last_completed_session_id?: string | null;
+  armed: boolean;
+  flight_mode: string;
+  connection_lost: boolean;
+  heartbeat_age_s?: number | null;
+  milestones: Record<string, number | null | undefined>;
+  idle_message?: string | null;
+  telemetry_metrics: {
+    idle_suppressed_count: number;
+    active_samples_written: number;
+    max_alt_m: number;
+    max_speed_ms: number;
+    distance_m: number;
+  };
+  active_session?: FlightSession | null;
+  active_telemetry?: FlightTelemetrySample[];
+}
+
+export interface FlightAnalysisReport {
+  report_id?: string;
+  session_id: string;
+  drone_id: string;
+  session_state: string;
+  completed: boolean;
+  duration_s: number;
+  flight_modes: string[];
+  telemetry_summary: {
+    sample_count: number;
+    max_alt_m: number;
+    max_speed_ms: number;
+    distance_m: number;
+    series: FlightTelemetrySample[];
+  };
+  triggered_rules: {
+    rule_id: string;
+    count: number;
+    highest_severity: string;
+    mitre_ics?: { mapped?: boolean; technique_id?: string; technique_name?: string };
+  }[];
+  risk_assessment: {
+    peak_risk_score: number;
+    average_risk_score: number;
+    risk_level: string;
+    progression: { timestamp: number; risk_score: number; rule_id: string; severity: string }[];
+  };
+  correlated_incidents: {
+    incident_id: string;
+    title: string;
+    status: string;
+    risk_score: number;
+    source_ips: string[];
+  }[];
+  forensic_evidence_refs: {
+    evidence_id: string;
+    artifact_type: string;
+    summary: string;
+    payload_sha256: string;
+  }[];
+  timeline: FlightEventRecord[];
+  final_security_assessment: {
+    verdict: string;
+    summary: string;
+    recommendations: string[];
+    upstream_dvd_note: string;
+    read_only_guarantee: string;
+  };
+}
+
 export interface RealtimePayload {
   summary: SOCSummary;
   status?: StatusPayload;
+  capture?: CaptureStatus;
   telemetry: TelemetrySnapshot;
+  flight?: FlightStateSnapshot;
   events: MAVEvent[];
   alerts: SecurityAlert[];
   incidents: SOCIncident[];
@@ -284,6 +489,7 @@ export interface RealtimePayload {
   mission?: MissionState;
   dvd_ports: DVDStatusPayload;
   mavproxy?: MAVProxyTelemetryPayload;
+  telemetry_logs?: RealtimeLogEntry[];
 }
 
 export interface MetricSample {

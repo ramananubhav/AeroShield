@@ -15,6 +15,14 @@ from src.detection.specs import CONFIG_COMMAND_SET, CRITICAL_PARAMS
 
 logger = logging.getLogger(__name__)
 
+_ARDUPILOT_MODE_MAP = {
+    0: "STABILIZE", 1: "ACRO", 2: "ALT_HOLD", 3: "AUTO", 4: "GUIDED",
+    5: "LOITER", 6: "RTL", 7: "CIRCLE", 9: "LAND", 11: "DRIFT",
+    13: "SPORT", 14: "FLIP", 15: "AUTOTUNE", 16: "POSHOLD", 17: "BRAKE",
+    18: "THROW", 19: "AVOID_ADSB", 20: "GUIDED_NOGPS", 21: "SMART_RTL",
+    22: "FLOWHOLD", 23: "FOLLOW", 24: "ZIGZAG",
+}
+
 
 class MissionDetector:
     """Level 3: Mission deviation and command context detection."""
@@ -36,8 +44,10 @@ class MissionDetector:
 
         # Mode change tracking (10s sliding window for rapid-change detection)
         self.last_mode: str = "UNKNOWN"
+        self.last_armed: bool = False
         self.mode_change_window_s: float = 10.0
         self.mode_change_times: deque = deque()
+        self.recent_mode_commands: deque = deque()  # (timestamp, sysid, target_mode, direction)
         self.mode_change_count: int = 0
         self.suspicious_mode_changes: List[dict] = []
 
@@ -59,10 +69,28 @@ class MissionDetector:
         """Run all mission/control checks."""
         results = []
         
-        # Update flight state from mode
-        if event.event_type == "HEARTBEAT":
+        # Track MAV_CMD_DO_SET_MODE (176) commands for R006 uplink authorization correlation
+        if event.event_type in ("COMMAND", "COMMAND_LONG") and event.command:
+            if event.command.get("command", 0) == 176:
+                raw_mode = event.command.get("param2", 0)
+                try:
+                    target_mode = _ARDUPILOT_MODE_MAP.get(int(float(raw_mode)), str(raw_mode))
+                except (ValueError, TypeError):
+                    target_mode = str(raw_mode)
+                self.recent_mode_commands.append((
+                    event.timestamp,
+                    getattr(event, "system_id", 0),
+                    target_mode,
+                    getattr(event, "direction", "UNKNOWN"),
+                ))
+                while self.recent_mode_commands and event.timestamp - self.recent_mode_commands[0][0] > 10.0:
+                    self.recent_mode_commands.popleft()
+
+        # Update flight state from vehicle HEARTBEATs only (skip transport-proven UPSTREAM GCS heartbeats)
+        if event.event_type == "HEARTBEAT" and getattr(event, "direction", "UNKNOWN") != "UPSTREAM":
             current_mode = event.flight_mode
-            
+            authorized_by_uplink = False
+
             # Check for mode change
             if current_mode != self.last_mode and self.last_mode != "UNKNOWN":
                 self.mode_change_times.append(event.timestamp)
@@ -70,34 +98,87 @@ class MissionDetector:
                 while self.mode_change_times and self.mode_change_times[0] < cutoff:
                     self.mode_change_times.popleft()
                 self.mode_change_count = len(self.mode_change_times)
-                
-                # Check if mode change is suspicious
-                is_suspicious, reason = self._check_mode_change(self.last_mode, current_mode, state)
-                if is_suspicious:
-                    results.append(DetectionResult(
-                        rule_id="R006",
-                        detector="mission",
-                        category="COMMAND",
-                        confidence=0.85,
-                        description=f"Suspicious mode change: {self.last_mode} → {current_mode}",
-                        indicators=[
-                            f"Previous mode: {self.last_mode}",
-                            f"Current mode: {current_mode}",
-                            f"Reason: {reason}",
-                            f"Flight state: {self.flight_state.get_state()}",
-                        ],
-                        evidence={
-                            "previous_mode": self.last_mode,
-                            "current_mode": current_mode,
-                            "reason": reason,
-                        },
-                    ))
-            
+
+                matching_cmd = None
+                for cmd_ts, cmd_sysid, tgt_mode, cmd_dir in reversed(self.recent_mode_commands):
+                    if -0.5 <= (event.timestamp - cmd_ts) <= 2.0 and tgt_mode == current_mode:
+                        matching_cmd = (cmd_ts, cmd_sysid, tgt_mode, cmd_dir)
+                        break
+
+                if matching_cmd is not None:
+                    _cmd_ts, cmd_sysid, _tgt_mode, cmd_dir = matching_cmd
+                    if cmd_sysid == 255 and cmd_dir == "UPSTREAM":
+                        # Transport-proven authorized GCS operator command suppresses R006.
+                        authorized_by_uplink = True
+                    elif cmd_sysid not in (1, 255):
+                        results.append(DetectionResult(
+                            rule_id="R006",
+                            detector="mission",
+                            category="COMMAND",
+                            confidence=0.95,
+                            description=f"Unauthorized mode change injected from rogue sysid={cmd_sysid}: {self.last_mode} → {current_mode}",
+                            indicators=[
+                                f"Previous mode: {self.last_mode}",
+                                f"Current mode: {current_mode}",
+                                f"Rogue system ID: {cmd_sysid}",
+                                f"Flight state: {self.flight_state.get_state()}",
+                            ],
+                            evidence={
+                                "previous_mode": self.last_mode,
+                                "current_mode": current_mode,
+                                "command_sysid": cmd_sysid,
+                                "reason": f"Rogue command injected from sysid {cmd_sysid}",
+                            },
+                        ))
+                        authorized_by_uplink = True  # Already emitted higher-confidence rogue alert
+
+                if not authorized_by_uplink:
+                    # Check if mode change is suspicious
+                    is_suspicious, reason = self._check_mode_change(self.last_mode, current_mode, state)
+                    if is_suspicious:
+                        results.append(DetectionResult(
+                            rule_id="R006",
+                            detector="mission",
+                            category="COMMAND",
+                            confidence=0.85,
+                            description=f"Suspicious mode change: {self.last_mode} → {current_mode}",
+                            indicators=[
+                                f"Previous mode: {self.last_mode}",
+                                f"Current mode: {current_mode}",
+                                f"Reason: {reason}",
+                                f"Flight state: {self.flight_state.get_state()}",
+                            ],
+                            evidence={
+                                "previous_mode": self.last_mode,
+                                "current_mode": current_mode,
+                                "reason": reason,
+                            },
+                        ))
+
+            # In-flight disarm check (MAVLink keeps mode e.g. AUTO when armed flips True -> False)
+            if self.last_armed and event.armed is False and current_mode in (
+                "AUTO", "GUIDED", "LOITER", "CRUISE", "RTL", "CIRCLE", "POSHOLD",
+            ):
+                results.append(DetectionResult(
+                    rule_id="R006",
+                    detector="mission",
+                    category="COMMAND",
+                    confidence=0.9,
+                    description=f"In-flight disarm detected in {current_mode} mode",
+                    indicators=[
+                        f"Flight mode: {current_mode}",
+                        "Armed state transitioned True -> False while airborne/active",
+                    ],
+                    evidence={"flight_mode": current_mode, "armed": False, "previous_armed": True},
+                ))
+
             self.last_mode = current_mode
-            
+            if event.armed is not None:
+                self.last_armed = bool(event.armed)
+
             # Also update flight state machine
             is_normal, reason = self.flight_state.update_from_mode(current_mode)
-            if not is_normal:
+            if not is_normal and not authorized_by_uplink:
                 results.append(DetectionResult(
                     rule_id="R006",
                     detector="mission",
@@ -343,7 +424,9 @@ class MissionDetector:
         """Reset mission detector state."""
         self.flight_state.reset()
         self.last_mode = "UNKNOWN"
+        self.last_armed = False
         self.mode_change_times.clear()
+        self.recent_mode_commands.clear()
         self.mode_change_count = 0
         self.suspicious_mode_changes.clear()
         self.last_command_time = 0.0

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { BarChart3, Play, RefreshCw } from "lucide-react";
+import { DetectionEvaluationPanel } from "./DetectionEvaluationPanel";
 import type { BenchmarkPayload, ReplayResult, ReplayScenarioItem } from "../types/soc";
 
 export const ReplayBenchmarkView: React.FC = () => {
@@ -45,6 +46,7 @@ export const ReplayBenchmarkView: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <DetectionEvaluationPanel />
       {/* Scenario Replay Panel (inherited from :8501 Replay / Demo) */}
       <div className="rounded-lg border border-slate-800 bg-[#0b1222] p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

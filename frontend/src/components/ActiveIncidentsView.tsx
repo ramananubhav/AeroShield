@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   Terminal,
 } from "lucide-react";
+import { apiFetch } from "../utils/api";
 import type {
   IncidentDetailResponse,
   SOCIncident,
@@ -89,6 +90,8 @@ export const ActiveIncidentsView: React.FC<Props> = ({
   const [triageStatus, setTriageStatus] = useState<string>("INVESTIGATING");
   const [triageAnalyst, setTriageAnalyst] = useState<string>("soc-analyst");
   const [triageNote, setTriageNote] = useState<string>("");
+  const [corrChain, setCorrChain] = useState<{ stage: string; status: string; detail: string }[]>([]);
+  const [incMitre, setIncMitre] = useState<{ mapped: boolean; technique_id: string | null; technique_name: string } | null>(null);
 
   const activeIncident =
     incidents.find((i) => i.incident_id === selectedId) || incidents[0] || null;
@@ -124,6 +127,12 @@ export const ActiveIncidentsView: React.FC<Props> = ({
           } else {
             setSelectedPacket(null);
           }
+        }
+        const metaRes = await apiFetch(`/api/incidents/${encodeURIComponent(incId)}`);
+        if (metaRes.ok) {
+          const meta = await metaRes.json();
+          setCorrChain(meta.correlation_chain || []);
+          setIncMitre(meta.mitre_ics || null);
         }
       } finally {
         setLoadingDetail(false);
@@ -176,11 +185,11 @@ export const ActiveIncidentsView: React.FC<Props> = ({
 
   const handleSaveTriage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeIncident?.latest_alert_id) return;
+    if (!activeIncident?.incident_id) return;
     await onAction(
       `Updated ${activeIncident.incident_id}`,
-      `/api/ids/soc/triage/${activeIncident.latest_alert_id}`,
-      { status: triageStatus, analyst: triageAnalyst, note: triageNote }
+      `/api/incidents/${encodeURIComponent(activeIncident.incident_id)}/transition`,
+      { status: triageStatus, note: triageNote, resolution_summary: triageStatus === "RESOLVED" ? triageNote : "" }
     );
     setTriageNote("");
     void loadIncidentForensics(activeIncident.incident_id, displayFilter, logSource);
@@ -695,6 +704,53 @@ export const ActiveIncidentsView: React.FC<Props> = ({
               </div>
             </div>
 
+            {corrChain.length > 0 && (
+              <div className="mt-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-300">
+                  <span>
+                    Attack-to-Evidence Correlation Flow
+                    {incMitre?.mapped ? ` · MITRE ICS ${incMitre.technique_id} (${incMitre.technique_name})` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const r = await apiFetch(`/api/reports/incident/${encodeURIComponent(activeIncident.incident_id)}.pdf`);
+                      if (!r.ok) return;
+                      const blob = await r.blob();
+                      const u = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = u;
+                      a.download = `aeroshield-${activeIncident.incident_id}.pdf`;
+                      a.click();
+                      URL.revokeObjectURL(u);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20"
+                  >
+                    <Download size={12} /> Incident PDF
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+                  {corrChain.map((step, i) => (
+                    <div
+                      key={step.stage}
+                      className={`rounded-lg border p-2.5 text-[10px] ${
+                        step.status === "ok"
+                          ? "border-emerald-500/35 bg-emerald-950/20 text-emerald-100"
+                          : "border-amber-500/30 bg-amber-950/15 text-amber-100"
+                      }`}
+                    >
+                      <div className="font-mono font-bold text-slate-200">
+                        {i + 1}. {step.stage}
+                      </div>
+                      <div className="mt-0.5 truncate text-slate-300" title={step.detail}>
+                        {step.detail}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
               <div className="soc-surface-muted p-3.5 text-xs">
                 <div className="text-slate-400">Occurrences</div>
@@ -909,7 +965,8 @@ export const ActiveIncidentsView: React.FC<Props> = ({
                       onChange={(e) => setTriageStatus(e.target.value)}
                       className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200"
                     >
-                      <option value="OPEN">Open</option>
+                      <option value="DETECTED">Detected</option>
+                      <option value="CORRELATED">Correlated</option>
                       <option value="INVESTIGATING">Investigating</option>
                       <option value="RESOLVED">Resolved</option>
                       <option value="FALSE_POSITIVE">False Positive</option>

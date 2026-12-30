@@ -182,6 +182,41 @@ def test_r012_gps_position_gap_still_triggers():
     assert len(r012_results) == 1, "R012 must trigger on GPS_POSITION gap > 1.0s"
 
 
+def test_r012_triggers_when_attitude_wakes_link_before_gps_position():
+    """Real ArduPilot/mavlink-routerd bursts send ATTITUDE ~50ms before GPS after a blackout."""
+    from src.detectors.level1.communication import CommunicationDetector
+    from src.models import UAVEvent, UAVState
+
+    comm = CommunicationDetector()
+    state = UAVState()
+    events = [
+        UAVEvent(timestamp=1.0, event_type="GPS_POSITION", system_id=1, component_id=1,
+                 position={"lat": 37.24, "lon": -115.80, "alt": 140.0}),
+        # 2.5s total silence, woken by ATTITUDE 60ms before GLOBAL_POSITION_INT
+        UAVEvent(timestamp=3.50, event_type="ATTITUDE", system_id=1, component_id=1,
+                 attitude={"roll": 0.0, "pitch": 0.0, "yaw": 0.0}),
+        UAVEvent(timestamp=3.56, event_type="GPS_POSITION", system_id=1, component_id=1,
+                 position={"lat": 37.24, "lon": -115.80, "alt": 140.0}),
+        # Normal 0.4s follow-up must NOT re-trigger R012
+        UAVEvent(timestamp=3.96, event_type="GPS_POSITION", system_id=1, component_id=1,
+                 position={"lat": 37.24, "lon": -115.80, "alt": 140.0}),
+    ]
+    r012_hits = []
+    for ev in events:
+        r012_hits.extend([r for r in comm.check(ev, state) if r.rule_id == "R012"])
+    assert len(r012_hits) == 1, f"expected exactly 1 R012 alert, got {len(r012_hits)}"
+
+
+def test_tshark_epoch_ts_parses_wireshark4_iso_nanoseconds():
+    """Wireshark 4.x emits frame_frame_time_epoch as ISO-8601 ns string, not float."""
+    from src.ingestion.tshark_stream import _parse_epoch_ts
+
+    ts_iso = _parse_epoch_ts("2023-11-14T22:13:20.123456000Z")
+    ts_flt = _parse_epoch_ts("1700000000.123456")
+    assert abs(ts_iso - 1700000000.123456) < 1e-5
+    assert abs(ts_flt - 1700000000.123456) < 1e-5
+
+
 def test_r009_l2_thresholds():
     cp = CyberPhysicalDetector()
     r009 = specs.get_rule_spec("R009")

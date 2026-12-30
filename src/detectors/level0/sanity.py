@@ -93,7 +93,7 @@ class SanityDetector:
                 description=f"Low battery voltage: {battery_voltage:.1f}V "
                            f"(min {self.min_battery_voltage}V)",
                 indicators=[f"Voltage: {battery_voltage:.1f}V"],
-                evidence={"battery_voltage": battery_voltage},
+                evidence={"battery_voltage": battery_voltage, "reason_code": "BATT_UNDER_10"},
             ))
         elif battery_voltage > 16.0:
             results.append(DetectionResult(
@@ -104,7 +104,7 @@ class SanityDetector:
                 description=f"Abnormal battery voltage: {battery_voltage:.1f}V "
                            f"(expected ~12V, max ~16V)",
                 indicators=[f"Voltage: {battery_voltage:.1f}V"],
-                evidence={"battery_voltage": battery_voltage},
+                evidence={"battery_voltage": battery_voltage, "reason_code": "BATT_OVER_16"},
             ))
         
         # R011: Sensor range violation
@@ -117,7 +117,7 @@ class SanityDetector:
                 description=f"Altitude exceeds maximum: {features['alt']:.0f}m "
                            f"(max {self.max_altitude}m)",
                 indicators=[f"Altitude: {features['alt']:.0f}m"],
-                evidence={"altitude": features["alt"]},
+                evidence={"altitude": features["alt"], "reason_code": "ALT_GT_10K"},
             ))
         
         return results

@@ -1,3 +1,4 @@
+import { formatIstTime } from "../utils/time";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
@@ -10,7 +11,7 @@ import {
   Search,
   Terminal,
 } from "lucide-react";
-import type { CaptureStatus, RealtimeLogEntry, TelemetrySnapshot } from "../types/soc";
+import type { CaptureStatus, InvestigationPivot, RealtimeLogEntry, TelemetrySnapshot } from "../types/soc";
 
 interface Props {
   logs: RealtimeLogEntry[];
@@ -18,6 +19,7 @@ interface Props {
   telemetry: TelemetrySnapshot | null;
   busyAction?: string;
   onInspectInArkime: (q: string) => void;
+  onOpenInvestigation?: (pivot: InvestigationPivot) => void;
   onStartCapture: () => void;
   onStopCapture: () => void;
 }
@@ -42,13 +44,7 @@ const COMMON_MSG_TYPES = [
 ];
 
 function fmtClock(ts: number): string {
-  try {
-    const d = new Date(ts * 1000);
-    const ms = String(d.getMilliseconds()).padStart(3, "0");
-    return `${d.toLocaleTimeString([], { hour12: false })}.${ms}`;
-  } catch {
-    return String(ts);
-  }
+  return formatIstTime(ts, { withMs: true });
 }
 
 function severityBadge(sev?: string | null): string {
@@ -65,6 +61,7 @@ export const RealtimeLogsView: React.FC<Props> = ({
   telemetry,
   busyAction,
   onInspectInArkime,
+  onOpenInvestigation,
   onStartCapture,
   onStopCapture,
 }) => {
@@ -218,7 +215,7 @@ export const RealtimeLogsView: React.FC<Props> = ({
             </div>
           </div>
           <div className="soc-surface-muted p-3">
-            <div className="text-slate-400">Flight State</div>
+            <div className="text-slate-400">Flight Mode</div>
             <div className="mt-1 truncate font-mono text-sm font-semibold text-amber-300">
               {telemetry?.flight_mode || "Waiting"}
             </div>
@@ -392,14 +389,27 @@ export const RealtimeLogsView: React.FC<Props> = ({
                           {hasAlert ? (
                             <div className="inline-flex flex-wrap justify-end gap-1">
                               {row.alert_rule_ids.map((rid, idx) => (
-                                <span
+                                <button
                                   key={`${row.seq}-${rid}-${idx}`}
-                                  className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${severityBadge(
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (onOpenInvestigation) {
+                                      onOpenInvestigation({
+                                        ruleId: rid,
+                                        srcIp: row.src_ip,
+                                        tab: "events",
+                                        originLabel: "Live Logs",
+                                      });
+                                    }
+                                  }}
+                                  title={`Open chained investigation for ${rid}`}
+                                  className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold transition hover:opacity-85 ${severityBadge(
                                     row.highest_severity
                                   )}`}
                                 >
-                                  {rid}
-                                </span>
+                                  {rid} →
+                                </button>
                               ))}
                             </div>
                           ) : (
@@ -414,15 +424,34 @@ export const RealtimeLogsView: React.FC<Props> = ({
                               <span className="font-mono text-sky-300">
                                 TShark Frame #{row.seq} · Magic {row.magic} · MsgID {row.msgid ?? "?"} · {row.raw_len}B
                               </span>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onInspectInArkime(`ip.src == ${row.src_ip}`);
-                                }}
-                                className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1 font-mono text-[11px] text-sky-200 hover:bg-sky-500/20"
-                              >
-                                Pivot to Arkime (ip.src == {row.src_ip})
-                              </button>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {hasAlert && onOpenInvestigation && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onOpenInvestigation({
+                                        ruleId: row.alert_rule_ids[0],
+                                        srcIp: row.src_ip,
+                                        tab: "events",
+                                        originLabel: "Live Logs",
+                                      });
+                                    }}
+                                    className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1 font-mono text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25"
+                                  >
+                                    Investigate {row.alert_rule_ids[0]} Chain →
+                                  </button>
+                                )}
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onInspectInArkime(`ip.src == ${row.src_ip}`);
+                                  }}
+                                  className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1 font-mono text-[11px] text-sky-200 hover:bg-sky-500/20"
+                                >
+                                  Inspect Traffic (ip.src == {row.src_ip})
+                                </button>
+                              </div>
                             </div>
                             <pre className="max-h-52 overflow-auto rounded-xl border border-slate-800 bg-[#080f1e] p-3 font-mono text-[11px] text-emerald-300">
                               {JSON.stringify(row.fields || {}, null, 2)}

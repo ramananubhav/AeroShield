@@ -1,40 +1,36 @@
+import { formatIstTime, formatIstTimeFromMs } from "./utils/time";
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
-  BarChart3,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Compass,
-  Crosshair,
   ExternalLink,
   FileCode2,
   Fingerprint,
   Monitor,
-  Network,
+  Moon,
   Pause,
   Play,
   Radio,
   RefreshCw,
   RotateCcw,
   Search,
-  Server,
   Settings,
   Shield,
   ShieldAlert,
+  Sun,
   Terminal,
-  TrendingUp,
   type LucideIcon,
 } from "lucide-react";
 import { ActiveIncidentsView } from "./components/ActiveIncidentsView";
 import { ArkimeHuntingView } from "./components/ArkimeHuntingView";
 import { DigitalForensicsView } from "./components/DigitalForensicsView";
 import { FlightLifecycleView } from "./components/FlightLifecycleView";
-import { FlyWorkspaceView } from "./components/FlyWorkspaceView";
 import { LiveDvdSitesView } from "./components/LiveDvdSitesView";
-import { PlanWorkspaceView } from "./components/PlanWorkspaceView";
 import { RealtimeLogsView } from "./components/RealtimeLogsView";
 import { ReplayBenchmarkView } from "./components/ReplayBenchmarkView";
 import { RulesMissionView } from "./components/RulesMissionView";
@@ -43,6 +39,7 @@ import { SystemConfigView } from "./components/SystemConfigView";
 import { VulnerabilityAssessmentView } from "./components/VulnerabilityAssessmentView";
 import { useRealtimeIds } from "./hooks/useRealtimeIds";
 import { apiFetch } from "./utils/api";
+import type { InvestigationPivot } from "./types/soc";
 
 const MavproxyPlotterView = lazy(() =>
   import("./components/MavproxyPlotterView").then((m) => ({ default: m.MavproxyPlotterView }))
@@ -53,8 +50,6 @@ type TabId =
   | "assessment"
   | "forensics"
   | "system_config"
-  | "plan"
-  | "fly"
   | "flight_lifecycle"
   | "realtime_logs"
   | "mavproxy"
@@ -67,11 +62,19 @@ type TabId =
   | "attacks"
   | "ports";
 
+interface NavSubTab {
+  id: TabId;
+  label: string;
+  badge?: string | number;
+}
+
 interface NavItem {
   id: TabId;
   label: string;
   icon: LucideIcon;
   badge?: string | number;
+  members?: TabId[];
+  subTabs?: NavSubTab[];
 }
 
 const TAB_TITLES: Record<TabId, string> = {
@@ -79,9 +82,7 @@ const TAB_TITLES: Record<TabId, string> = {
   assessment: "Vulnerability Assessment",
   forensics: "Digital Forensics",
   system_config: "System Configuration",
-  plan: "Mission Planner (Aswasth)",
-  fly: "Fly Console (Aswasth)",
-  flight_lifecycle: "Flight Lifecycle & Logs",
+  flight_lifecycle: "Flight Lifecycle",
   realtime_logs: "Live Monitoring & Logs",
   mavproxy: "Flight Sensor Plots",
   dvd_live: "Drone Simulator (8000)",
@@ -102,6 +103,19 @@ export default function App() {
   );
   const [actionsMenuOpen, setActionsMenuOpen] = useState<boolean>(false);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    if (typeof window === "undefined") return "dark";
+    return window.localStorage.getItem("aeroshield-theme") === "light" ? "light" : "dark";
+  });
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.classList.toggle("theme-light", theme === "light");
+    }
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("aeroshield-theme", theme);
+    }
+  }, [theme]);
 
   // Tab sub-pan states so dense panels spread cleanly across dedicated canvases
   const [sourceFilterMode, setSourceFilterMode] = useState<"all" | "flagged">("all");
@@ -132,8 +146,10 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [severityFilter, setSeverityFilter] = useState<string>("ALL");
+  const [investigationPivot, setInvestigationPivot] = useState<InvestigationPivot | null>(null);
   const [busyAction, setBusyAction] = useState<string>("");
   const [banner, setBanner] = useState<string | null>(null);
+  const [dvdSyncNonce, setDvdSyncNonce] = useState<number>(0);
 
   const summary = data?.summary ?? null;
   const telemetry = data?.telemetry ?? null;
@@ -168,50 +184,80 @@ export default function App() {
     return attacks;
   }, [attackFilterMode, attacks]);
 
+  const activeRulesCount = (data?.rules || []).filter((r) => r.active).length;
+
   const navGroups: { title: string; items: NavItem[] }[] = [
     {
-      title: "MONITOR",
+      title: "COMMAND",
       items: [
-        { id: "overview", label: "Security Overview", icon: Activity },
-        { id: "realtime_logs", label: "Telemetry Logs", icon: Terminal, badge: telemetryLogs.length || undefined },
-        { id: "mavproxy", label: "Flight Sensor Plots", icon: TrendingUp },
-        { id: "dvd_live", label: "Drone Simulator (8000)", icon: Monitor },
-        { id: "sources", label: "Network Sources", icon: Network, badge: attackerIps.length || undefined },
+        { id: "overview", label: "Overview", icon: Activity },
+        {
+          id: "flight_lifecycle",
+          label: "Flight Ops",
+          icon: Compass,
+          badge: data?.flight?.session_active ? "LIVE" : "IDLE",
+          members: ["flight_lifecycle", "mavproxy"],
+          subTabs: [
+            { id: "flight_lifecycle", label: "Lifecycle & Reports" },
+            { id: "mavproxy", label: "Sensor Plots" },
+          ],
+        },
+        { id: "dvd_live", label: "Simulator (8000)", icon: Monitor },
       ],
     },
     {
       title: "SECURITY",
       items: [
-        { id: "assessment", label: "Vuln Assessment", icon: ShieldAlert },
-        { id: "rules_mission", label: "Threat Detection", icon: Shield, badge: `${(data?.rules || []).filter((r) => r.active).length}/14` },
-        { id: "incidents", label: "Incident Investigation", icon: AlertTriangle, badge: openIncidentsCount || undefined },
-        { id: "forensics", label: "Digital Forensics", icon: Fingerprint },
+        {
+          id: "incidents",
+          label: "Threats & Incidents",
+          icon: AlertTriangle,
+          badge: openIncidentsCount || activeRulesCount || undefined,
+          members: ["incidents", "rules_mission"],
+          subTabs: [
+            { id: "incidents", label: "Incidents", badge: openIncidentsCount || undefined },
+            { id: "rules_mission", label: "Threat Rules", badge: `${activeRulesCount}/14` },
+          ],
+        },
+        { id: "assessment", label: "Vulnerabilities", icon: ShieldAlert },
+        { id: "forensics", label: "Forensics", icon: Fingerprint },
       ],
     },
     {
-      title: "FLIGHT OPS",
+      title: "TRAFFIC & LAB",
       items: [
         {
-          id: "flight_lifecycle",
-          label: "Flight Lifecycle & Logs",
-          icon: Activity,
-          badge: data?.flight?.session_active ? "LIVE" : "IDLE",
+          id: "realtime_logs",
+          label: "Logs & Traffic",
+          icon: Terminal,
+          badge: attackerIps.length || undefined,
+          members: ["realtime_logs", "discover", "sources"],
+          subTabs: [
+            { id: "realtime_logs", label: "Live Logs", badge: telemetryLogs.length || undefined },
+            { id: "discover", label: "Traffic Search", badge: alerts.length + events.length || undefined },
+            { id: "sources", label: "Network Sources", badge: attackerIps.length || undefined },
+          ],
         },
-        { id: "plan", label: "Mission Planner", icon: Compass },
-        { id: "fly", label: "Fly Console", icon: Radio },
-      ],
-    },
-    {
-      title: "LAB & SYSTEM",
-      items: [
-        { id: "discover", label: "Live Traffic Search", icon: Search, badge: alerts.length + events.length },
-        { id: "attacks", label: "Attack Simulator", icon: Crosshair, badge: `${detectedCount}/${attacks.length || 14}` },
-        { id: "replay_bench", label: "Replay & Benchmark", icon: BarChart3 },
-        { id: "ports", label: "Services & Controls", icon: Server, badge: `${onlinePortsCount}/${displayPorts.length || 11}` },
-        { id: "system_config", label: "System Config", icon: Settings },
+        {
+          id: "attacks",
+          label: "Lab & System",
+          icon: Settings,
+          badge: `${detectedCount}/${attacks.length || 14}`,
+          members: ["attacks", "replay_bench", "ports", "system_config"],
+          subTabs: [
+            { id: "attacks", label: "Attack Simulator", badge: `${detectedCount}/${attacks.length || 14}` },
+            { id: "replay_bench", label: "Evaluation & Replay" },
+            { id: "ports", label: "Services & Controls", badge: `${onlinePortsCount}/${displayPorts.length || 11}` },
+            { id: "system_config", label: "System Config" },
+          ],
+        },
       ],
     },
   ];
+
+  const activeNavItem = navGroups
+    .flatMap((g) => g.items)
+    .find((item) => item.id === activeTab || (item.members || []).includes(activeTab));
 
   const postAction = async (label: string, url: string, body?: unknown) => {
     setBusyAction(label);
@@ -245,6 +291,9 @@ export default function App() {
       } else {
         setBanner(`${label}: ${String(json.status || "Done")}`);
       }
+      if (url.includes("/api/ids/dvd/stage/")) {
+        setDvdSyncNonce((n) => n + 1);
+      }
       await refreshNow();
     } catch (err) {
       setBanner(`${label} could not finish: ${err instanceof Error ? err.message : String(err)}`);
@@ -253,44 +302,40 @@ export default function App() {
     }
   };
 
-  const filteredIncidents = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return incidents.filter((inc) => {
-      if (statusFilter !== "ALL" && inc.status !== statusFilter) return false;
-      if (severityFilter !== "ALL" && inc.highest_severity !== severityFilter) return false;
-      if (q) {
-        const hay = `${inc.incident_id} ${inc.rule_id} ${inc.rule_name} ${inc.tactic} ${inc.source_ips.join(" ")}`.toLowerCase();
-        if (!hay.includes(q.replace(/^(ip|rule|severity):/, ""))) return false;
-      }
-      return true;
-    });
-  }, [incidents, statusFilter, severityFilter, searchQuery]);
-
   const applySearchAndOpenDiscover = (q: string) => {
     setSearchQuery(q);
     setActiveTab("discover");
   };
 
-  const fmtTime = (ts?: number | null) => {
-    if (!ts) return "—";
-    try {
-      return new Date(ts * 1000).toLocaleTimeString();
-    } catch {
-      return String(ts);
-    }
+  const openInvestigation = (pivot: InvestigationPivot) => {
+    setInvestigationPivot(pivot);
+    setActiveTab("incidents");
   };
 
+  const fmtTime = (ts?: number | null) => formatIstTime(ts);
+
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[#060b16] text-slate-100">
-      {/* Left Navigation Rail */}
+    <div className="flex h-screen w-full overflow-hidden bg-[#0a0f1c] text-slate-100">
+      {/* Left Navigation Rail (Splunk-clean faceted navigation) */}
       <aside
-        className={`flex h-full shrink-0 flex-col border-r border-slate-800/75 bg-[#080f1e] transition-all duration-200 ${
-          railCollapsed ? "w-14" : "w-60"
+        className={`flex h-full shrink-0 flex-col border-r border-[#1f2a40] bg-[#0d1524] transition-all duration-200 ${
+          railCollapsed ? "w-16" : "w-64"
         }`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-slate-800/75 px-3.5">
+        <div
+          className={`flex border-b border-[#1f2a40] ${
+            railCollapsed
+              ? "flex-col items-center justify-center gap-1.5 py-2.5 px-1"
+              : "h-16 items-center justify-between px-3.5"
+          }`}
+        >
           <div className="flex items-center gap-3 overflow-hidden">
-            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-sky-400 to-cyan-300 text-slate-950 shadow-sm">
+            <div
+              className={`grid shrink-0 place-items-center rounded-lg bg-[#0070ba] text-white shadow-sm ${
+                railCollapsed ? "h-8 w-8" : "h-8 w-8"
+              }`}
+              title="AERO-SHIELD"
+            >
               <Shield size={17} strokeWidth={2.5} />
             </div>
             {!railCollapsed && (
@@ -302,42 +347,63 @@ export default function App() {
           </div>
           <button
             onClick={() => setRailCollapsed((c) => !c)}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            className={`grid place-items-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-slate-200 ${
+              railCollapsed ? "h-7 w-7" : "p-1.5"
+            }`}
             title={railCollapsed ? "Expand menu" : "Collapse menu"}
+            aria-label={railCollapsed ? "Expand menu" : "Collapse menu"}
           >
             {railCollapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
           </button>
         </div>
 
-        <nav className="flex-1 space-y-6 overflow-y-auto px-2.5 py-5">
-          {navGroups.map((grp) => (
-            <div key={grp.title}>
+        <nav className={`flex-1 overflow-y-auto ${railCollapsed ? "space-y-3 px-2 py-3" : "space-y-6 px-2.5 py-5"}`}>
+          {navGroups.map((grp, grpIdx) => (
+            <div
+              key={grp.title}
+              className={railCollapsed && grpIdx > 0 ? "border-t border-[#1f2a40] pt-3" : ""}
+            >
               {!railCollapsed && (
                 <div className="mb-2 px-3 text-[10px] font-semibold tracking-widest text-slate-500">{grp.title}</div>
               )}
-              <div className="space-y-1">
+              <div className={railCollapsed ? "flex flex-col items-center gap-1.5" : "space-y-1"}>
                 {grp.items.map((item) => {
                   const Icon = item.icon;
-                  const active = activeTab === item.id;
+                  const active = activeTab === item.id || Boolean(item.members?.includes(activeTab));
                   return (
                     <button
                       key={item.id}
                       onClick={() => setActiveTab(item.id)}
                       title={item.label}
-                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-                        active
-                          ? "bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/35"
-                          : "text-slate-400 hover:bg-slate-800/50 hover:text-slate-200"
-                      }`}
+                      aria-label={item.label}
+                      className={
+                        railCollapsed
+                          ? `relative grid h-10 w-10 shrink-0 place-items-center rounded-lg transition ${
+                              active
+                                ? "bg-[#0070ba]/20 text-sky-300 ring-1 ring-[#009cde]/45"
+                                : "text-slate-400 hover:bg-[#152035] hover:text-slate-100"
+                            }`
+                          : `flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition ${
+                              active
+                                ? "border-l-2 border-[#009cde] bg-[#0070ba]/15 text-sky-200"
+                                : "border-l-2 border-transparent text-slate-400 hover:bg-[#152035] hover:text-slate-100"
+                            }`
+                      }
                     >
-                      <span className="flex items-center gap-2.5 truncate">
-                        <Icon size={16} className="shrink-0" />
-                        {!railCollapsed && <span className="truncate">{item.label}</span>}
-                      </span>
-                      {!railCollapsed && item.badge !== undefined && (
-                        <span className="rounded-md bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                          {item.badge}
-                        </span>
+                      {railCollapsed ? (
+                        <Icon size={18} strokeWidth={2} className="block shrink-0" />
+                      ) : (
+                        <>
+                          <span className="flex items-center gap-2.5 truncate">
+                            <Icon size={16} className="shrink-0" />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {item.badge !== undefined && (
+                            <span className="rounded-md bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                              {item.badge}
+                            </span>
+                          )}
+                        </>
                       )}
                     </button>
                   );
@@ -347,7 +413,18 @@ export default function App() {
           ))}
         </nav>
 
-        {!railCollapsed && (
+        {railCollapsed ? (
+          <div
+            className="flex flex-col items-center justify-center border-t border-[#1f2a40] py-3"
+            title={mode === "WS_LIVE" ? "Live stream connected" : mode === "PAUSED" ? "Stream paused" : "Updating"}
+          >
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                mode === "WS_LIVE" ? "bg-emerald-400" : "bg-amber-400"
+              }`}
+            />
+          </div>
+        ) : (
           <div className="m-3 space-y-2 rounded-xl border border-slate-800/75 bg-[#060b16] p-3 text-[11px]">
             <div className="flex items-center justify-between">
               <span className="text-slate-400">Connection</span>
@@ -383,7 +460,7 @@ export default function App() {
 
       {/* Main Workspace */}
       <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
-        <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-800/75 bg-[#080f1e]/95 px-4 backdrop-blur sm:px-6">
+        <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-[#1f2a40] bg-[#0d1524]/95 px-4 backdrop-blur sm:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-4">
             <h1 className="hidden shrink-0 text-sm font-semibold tracking-tight text-white md:block">
               {TAB_TITLES[activeTab]}
@@ -391,7 +468,11 @@ export default function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                setActiveTab("discover");
+                if (activeTab === "incidents") {
+                  setInvestigationPivot({ query: searchQuery, originLabel: "Header Search" });
+                } else {
+                  setActiveTab("discover");
+                }
               }}
               className="flex min-w-[160px] max-w-xl flex-1 items-center gap-2.5 rounded-full border border-slate-800 bg-[#060b16] px-4 py-1.5 transition focus-within:border-sky-400"
             >
@@ -399,7 +480,7 @@ export default function App() {
               <input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search alerts or Arkime query (e.g. ip.src == 10.13.0.4)"
+                placeholder="Search alerts or packet filter (e.g. ip.src == 10.13.0.4)"
                 className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
               />
               {searchQuery && (
@@ -415,6 +496,17 @@ export default function App() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+              title={theme === "dark" ? "Switch to Light Mode (PayPal style)" : "Switch to Dark Mode (SOC style)"}
+              aria-label={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#26344f] bg-[#0d1526] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-[#009cde]"
+            >
+              {theme === "dark" ? <Sun size={13} className="text-amber-300" /> : <Moon size={13} className="text-[#0070ba]" />}
+              <span>{theme === "dark" ? "Light" : "Dark"}</span>
+            </button>
+
             <button
               onClick={() => setPaused((p) => !p)}
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
@@ -439,7 +531,7 @@ export default function App() {
               {actionsMenuOpen && (
                 <div className="absolute right-0 mt-2 w-60 space-y-1 rounded-xl border border-slate-700/80 bg-[#0d1526] p-2 shadow-2xl">
                   <div className="px-2.5 py-1 text-[10px] font-medium text-slate-400">
-                    Updated {lastFrameAt ? new Date(lastFrameAt).toLocaleTimeString() : "—"}
+                    Updated {lastFrameAt ? formatIstTimeFromMs(lastFrameAt) : "—"}
                   </div>
                   <button
                     disabled={!!busyAction}
@@ -492,14 +584,6 @@ export default function App() {
                 </div>
               )}
             </div>
-
-            <button
-              disabled={!!busyAction}
-              onClick={() => void postAction("Test All 14 Attacks", "/api/ids/dvd/attack/run-all")}
-              className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-rose-500 disabled:opacity-50"
-            >
-              <Play size={12} /> {busyAction === "Test All 14 Attacks" ? "Running..." : "Run All Tests"}
-            </button>
           </div>
         </header>
 
@@ -523,6 +607,37 @@ export default function App() {
             </div>
           )}
 
+          {activeNavItem?.subTabs && activeTab !== "dvd_live" && (
+            <div className="soc-pill-tabs w-fit">
+              {activeNavItem.subTabs.map((st) => {
+                const isSubActive = activeTab === st.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setActiveTab(st.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                      isSubActive
+                        ? "bg-[#0070ba] text-white"
+                        : "text-slate-400 hover:bg-slate-800/50 hover:text-slate-100"
+                    }`}
+                  >
+                    <span>{st.label}</span>
+                    {st.badge !== undefined && (
+                      <span
+                        className={`inline-block min-w-[1.6rem] rounded px-1.5 py-0.5 text-center font-mono text-[10px] tabular-nums ${
+                          isSubActive ? "bg-white/20 text-white" : "bg-slate-800/80 text-slate-300"
+                        }`}
+                      >
+                        {st.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {activeTab === "overview" && (
             <SiemOverviewView
               summary={summary}
@@ -540,6 +655,7 @@ export default function App() {
               history={history}
               onAcknowledge={(id) => void postAction(`Acknowledged alert`, `/api/ids/acknowledge/${id}`)}
               onFilterQuery={applySearchAndOpenDiscover}
+              onOpenInvestigation={openInvestigation}
               onNavigate={(tab) => setActiveTab(tab)}
             />
           )}
@@ -548,16 +664,10 @@ export default function App() {
             <FlightLifecycleView
               flight={data?.flight}
               telemetry={telemetry}
+              theme={theme}
               onNavigate={(tab) => setActiveTab(tab)}
+              onOpenInvestigation={openInvestigation}
             />
-          )}
-
-          {activeTab === "plan" && (
-            <PlanWorkspaceView telemetry={telemetry} events={events} onRefreshIds={() => void refreshNow()} />
-          )}
-
-          {activeTab === "fly" && (
-            <FlyWorkspaceView telemetry={telemetry} events={events} onRefreshIds={() => void refreshNow()} />
           )}
 
           {activeTab === "realtime_logs" && (
@@ -567,6 +677,7 @@ export default function App() {
               telemetry={telemetry}
               busyAction={busyAction}
               onInspectInArkime={applySearchAndOpenDiscover}
+              onOpenInvestigation={openInvestigation}
               onStartCapture={() => void postAction("Start TShark Capture", "/api/ids/capture/start")}
               onStopCapture={() => void postAction("Stop TShark Capture", "/api/ids/capture/stop")}
             />
@@ -576,9 +687,9 @@ export default function App() {
             <RulesMissionView rules={data?.rules || []} mission={data?.mission} alerts={alerts} />
           )}
 
-          {activeTab === "assessment" && <VulnerabilityAssessmentView />}
+          {activeTab === "assessment" && <VulnerabilityAssessmentView onOpenInvestigation={openInvestigation} />}
 
-          {activeTab === "forensics" && <DigitalForensicsView />}
+          {activeTab === "forensics" && <DigitalForensicsView onOpenInvestigation={openInvestigation} />}
 
           {activeTab === "system_config" && <SystemConfigView />}
 
@@ -590,6 +701,7 @@ export default function App() {
               events={events}
               query={searchQuery}
               onQueryChange={setSearchQuery}
+              onOpenInvestigation={openInvestigation}
             />
           )}
 
@@ -599,6 +711,8 @@ export default function App() {
                 mavproxy={data?.mavproxy}
                 flight={data?.flight}
                 alerts={alerts}
+                onOpenLifecycle={() => setActiveTab("flight_lifecycle")}
+                theme={theme}
                 onAction={postAction}
                 busyAction={busyAction}
               />
@@ -607,17 +721,23 @@ export default function App() {
 
           {/* Keep Port 8000 simulator pre-mounted so switching tabs is instantaneous with zero reload delay */}
           <div className={activeTab === "dvd_live" ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}>
-            <LiveDvdSitesView />
+            <LiveDvdSitesView active={activeTab === "dvd_live"} syncNonce={dvdSyncNonce} />
           </div>
 
           {activeTab === "incidents" && (
             <ActiveIncidentsView
-              incidents={filteredIncidents}
+              incidents={incidents}
+              totalIncidentsCount={incidents.length}
               statusFilter={statusFilter}
               severityFilter={severityFilter}
+              globalSearchQuery={searchQuery}
+              pivot={investigationPivot}
+              onConsumePivot={() => setInvestigationPivot(null)}
               onStatusFilterChange={setStatusFilter}
               onSeverityFilterChange={setSeverityFilter}
+              onClearGlobalSearch={() => setSearchQuery("")}
               onSearchIp={applySearchAndOpenDiscover}
+              onOpenForensics={() => setActiveTab("forensics")}
               onAction={postAction}
               busyAction={busyAction}
             />
@@ -743,7 +863,10 @@ export default function App() {
                   </button>
                   <button
                     disabled={!!busyAction}
-                    onClick={() => void postAction("Test All 14 Attacks", "/api/ids/dvd/attack/run-all")}
+                    onClick={() => {
+                      if (!window.confirm("Run all 14 attack scenarios against the live DVD drone?")) return;
+                      void postAction("Test All 14 Attacks", "/api/ids/dvd/attack/run-all");
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
                   >
                     <Play size={14} />{" "}
@@ -1054,34 +1177,34 @@ export default function App() {
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     <button
                       disabled={!!busyAction}
-                      onClick={() => void postAction("Takeoff (Stage 1)", "/api/ids/dvd/stage/stage1")}
+                      onClick={() => void postAction("Initial Boot (Stage 1)", "/api/ids/dvd/stage/stage1")}
                       className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
                     >
-                      <div className="text-xs font-semibold text-white">Stage 1 · Armed Takeoff</div>
-                      <div className="mt-1 text-[11px] text-slate-400">Arm rotors and ascend to initial hover altitude</div>
+                      <div className="text-xs font-semibold text-white">Stage 1 · Initial Boot</div>
+                      <div className="mt-1 text-[11px] text-slate-400">Start ArduCopter SITL and companion MAVLink router</div>
                     </button>
                     <button
                       disabled={!!busyAction}
-                      onClick={() => void postAction("Autonomous Flight (Stage 2)", "/api/ids/dvd/stage/stage2")}
+                      onClick={() => void postAction("Arm & Take-Off (Stage 2)", "/api/ids/dvd/stage/stage2")}
                       className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
                     >
-                      <div className="text-xs font-semibold text-white">Stage 2 · Autonomous Mission</div>
-                      <div className="mt-1 text-[11px] text-slate-400">Engage GUIDED/AUTO waypoint route execution</div>
+                      <div className="text-xs font-semibold text-white">Stage 2 · Arm &amp; Take-Off</div>
+                      <div className="mt-1 text-[11px] text-slate-400">Switch to GUIDED, arm rotors, and take off to 2.75 m</div>
                     </button>
                     <button
                       disabled={!!busyAction}
-                      onClick={() => void postAction("In-Flight Mode (Stage 3)", "/api/ids/dvd/stage/stage3")}
+                      onClick={() => void postAction("Autopilot Flight (Stage 3)", "/api/ids/dvd/stage/stage3")}
                       className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
                     >
-                      <div className="text-xs font-semibold text-white">Stage 3 · In-Flight Mode</div>
-                      <div className="mt-1 text-[11px] text-slate-400">Cruise telemetry mode for protocol tests</div>
+                      <div className="text-xs font-semibold text-white">Stage 3 · Autopilot Flight</div>
+                      <div className="mt-1 text-[11px] text-slate-400">Engage AUTO mode waypoint mission execution</div>
                     </button>
                     <button
                       disabled={!!busyAction}
-                      onClick={() => void postAction("Return & Land (Stage 4)", "/api/ids/dvd/stage/stage4")}
+                      onClick={() => void postAction("Emergency/RTH Landing (Stage 4)", "/api/ids/dvd/stage/stage4")}
                       className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
                     >
-                      <div className="text-xs font-semibold text-white">Stage 4 · Landing / Return</div>
+                      <div className="text-xs font-semibold text-white">Stage 4 · Emergency/RTH Landing</div>
                       <div className="mt-1 text-[11px] text-slate-400">Command RTL return-to-launch and touch down</div>
                     </button>
                     <button

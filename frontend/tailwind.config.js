@@ -4,10 +4,14 @@ export default {
   theme: {
     extend: {
       colors: {
-        socbg: "#050914",
-        socpanel: "#0c1324",
-        soccard: "#111b32",
-        socborder: "#1e2e4f",
+        socbg: "#0a0f1c",
+        socpanel: "#0d1524",
+        soccard: "#101828",
+        socborder: "#1f2a40",
+        brand: {
+          DEFAULT: "#0070ba",
+          light: "#009cde",
+        },
       },
     },
   },

@@ -346,6 +346,15 @@ class ForensicEvidenceStore:
             ),
         }
 
+    def get_last_verification(self) -> Optional[dict]:
+        """Return the most recent VERIFIED / TAMPER_DETECTED custody row regardless of alert volume."""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM custody_log WHERE action IN ('VERIFIED', 'TAMPER_DETECTED') "
+                "ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            return dict(row) if row else None
+
     def list_custody(self, evidence_id: Optional[str] = None, limit: int = 200) -> List[dict]:
         sql = "SELECT * FROM custody_log"
         params: List[Any] = []

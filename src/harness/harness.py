@@ -354,8 +354,20 @@ class ActiveHarness:
             gt.stream_start_wall = time.time()
             t0 = time.time()
             pushed = 0
+            prev_virt = None
+            prev_ack_wall = None
             for step in steps:
-                self._sleep_until(t0 + step.virt_time)
+                target = t0 + step.virt_time
+                if (
+                    self.transport == "loopback"
+                    and prev_virt is not None
+                    and prev_ack_wall is not None
+                ):
+                    # Preserve at least the virtual inter-packet gap on the
+                    # wire so a stalled ack/GC pause cannot cause a catch-up
+                    # burst that collapses wall-clock dt for kinematic rules.
+                    target = max(target, prev_ack_wall + (step.virt_time - prev_virt))
+                self._sleep_until(target)
                 if step.is_attack and gt.injection_wall == 0.0:
                     gt.injection_wall = time.time()
                 if step.message is not None:
@@ -370,6 +382,9 @@ class ActiveHarness:
                     # that would collapse the wall-clock dt seen by the rules.
                     _wait_until(lambda: listener.messages_received >= pushed,
                                 0.5, 0.0005)
+                    if self.transport == "loopback":
+                        prev_virt = step.virt_time
+                        prev_ack_wall = time.time()
                 if step.is_attack:
                     gt.attack_end_wall = time.time()
             gt.stream_end_wall = time.time()

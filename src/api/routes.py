@@ -9,7 +9,6 @@ from typing import List, Optional
 from pydantic import BaseModel, ValidationError
 
 from src.api.schemas import EventIngestRequest
-from src.core.aswasth_gcs import compute_mission_metrics, export_geofences_geojson, validate_dto, validate_mission
 from src.security.auth import Principal, require_role
 
 router = APIRouter()
@@ -342,6 +341,47 @@ async def get_soc_incident_forensics(
     return result
 
 
+@router.get("/api/ids/investigation/chain")
+async def get_investigation_chain(
+    incident_id: Optional[str] = None,
+    alert_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    src_ip: Optional[str] = None,
+    rule_id: Optional[str] = None,
+    query: str = "",
+    start_ts: Optional[float] = None,
+    end_ts: Optional[float] = None,
+    log_source: str = "live",
+    limit: int = 80,
+    include_packets: bool = True,
+):
+    """Return a unified telemetry -> packet -> alert -> incident -> evidence investigation chain."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+    return await asyncio.to_thread(
+        ids_service.get_investigation_chain,
+        incident_id,
+        alert_id,
+        session_id,
+        src_ip,
+        rule_id,
+        query,
+        start_ts,
+        end_ts,
+        log_source,
+        limit,
+        include_packets,
+    )
+
+
+@router.get("/api/ids/investigation/campaigns")
+async def get_investigation_campaigns(window_s: float = 60.0):
+    """Group related alerts/incidents into chronological flight-session or attacker kill-chains."""
+    if not ids_service:
+        raise HTTPException(status_code=503, detail="IDS service not initialized")
+    return await asyncio.to_thread(ids_service.get_investigation_campaigns, window_s)
+
+
 @router.get("/api/ids/forensics/tshark")
 async def query_tshark_logs(
     arkime_query: str = "",
@@ -574,328 +614,6 @@ async def download_mavproxy_tlog():
         media_type="application/octet-stream",
         headers={"Content-Disposition": "attachment; filename=aeroshield-mavproxy-live.tlog"},
     )
-
-
-# ---------------------------------------------------------------------------
-# Aswastha/Aswasth Mission Planning & Fly (GCS) Endpoints
-# ---------------------------------------------------------------------------
-
-class GcsMissionDraftRequest(BaseModel):
-    name: str = "New Mission"
-    waypoints: List[dict] = []
-    rtl_after: Optional[bool] = None
-
-
-class GcsMissionSaveRequest(BaseModel):
-    name: str = "New Mission"
-    waypoints: List[dict] = []
-    rtl_after: bool = True
-    mission_id: Optional[str] = None
-
-
-class GcsBoxSurveyRequest(BaseModel):
-    center_lat: Optional[float] = None
-    center_lon: Optional[float] = None
-    leg_m: float = 30.0
-    alt_agl_m: float = 20.0
-    speed_mps: float = 5.0
-
-
-class GcsMissionUploadRequest(BaseModel):
-    name: Optional[str] = None
-    waypoints: Optional[List[dict]] = None
-    rtl_after: Optional[bool] = None
-    connection: Optional[str] = None
-    source_system: int = 255
-    vehicle_id: str = "UAV-01"
-
-
-class GcsDtoTransitionRequest(BaseModel):
-    status: str
-    assigned_vehicle: Optional[str] = None
-
-
-class GcsCommandRequest(BaseModel):
-    command: str
-    altitude_m: float = 10.0
-    force: bool = False
-    connection: Optional[str] = None
-    source_system: int = 255
-    upload_if_needed: bool = False
-
-
-class GcsMissionDownloadRequest(BaseModel):
-    connection: Optional[str] = None
-    source_system: int = 255
-
-
-class GcsDvdMissionLoadRequest(BaseModel):
-    recenter_to_drone: bool = False
-    min_alt_m: Optional[float] = None
-
-
-@router.get("/api/gcs/state")
-async def gcs_get_state():
-    """Return full Aswasth Mission Planner & Fly state enriched with live telemetry."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    return ids_service.get_gcs_state()
-
-
-@router.post("/api/gcs/mission/draft")
-async def gcs_set_draft_mission(req: GcsMissionDraftRequest):
-    """Persist active mission draft waypoints and name."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    try:
-        ids_service.gcs.set_draft_mission(req.name, req.waypoints, req.rtl_after)
-        return ids_service.get_gcs_state()
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-
-@router.post("/api/gcs/mission/validate")
-async def gcs_validate_mission(req: GcsMissionDraftRequest):
-    """Validate mission waypoints against MissionValidator, DTO bounds, and return metrics."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    metrics = compute_mission_metrics(req.waypoints)
-    probs = validate_mission(req.waypoints)
-    dto_probs = validate_dto(ids_service.gcs.dto, req.waypoints)
-    return {
-        "metrics": metrics,
-        "problems": probs,
-        "dto_problems": dto_probs,
-        "valid": len(probs) == 0 and len(dto_probs) == 0,
-    }
-
-
-@router.post("/api/gcs/mission/preset/box-survey")
-async def gcs_box_survey_preset(req: GcsBoxSurveyRequest):
-    """Load Aswasth's 4-leg Box Survey Pattern centered on current drone position or given coordinates."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    pos = ids_service.get_telemetry().get("position") or {}
-    clat = req.center_lat if req.center_lat is not None else pos.get("lat")
-    clon = req.center_lon if req.center_lon is not None else pos.get("lon")
-    ids_service.gcs.build_box_survey_preset(
-        center_lat=clat,
-        center_lon=clon,
-        leg_m=req.leg_m,
-        alt_agl_m=req.alt_agl_m,
-        speed_mps=req.speed_mps,
-    )
-    return ids_service.get_gcs_state()
-
-
-@router.get("/api/gcs/missions")
-async def gcs_list_missions():
-    """List saved missions."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    return {"missions": ids_service.get_gcs_state()["saved_missions"]}
-
-
-@router.post("/api/gcs/mission/save")
-async def gcs_save_mission(req: GcsMissionSaveRequest):
-    """Save current mission into the persistent mission library."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    try:
-        res = ids_service.gcs.save_mission(req.name, req.waypoints, req.rtl_after, req.mission_id)
-        return {"saved": res["saved"], "state": ids_service.get_gcs_state()}
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-
-@router.post("/api/gcs/mission/load/{mission_id}")
-async def gcs_load_mission(mission_id: str):
-    """Load a saved mission as the active draft."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    if ids_service.gcs.load_mission(mission_id) is None:
-        raise HTTPException(status_code=404, detail=f"Mission not found: {mission_id}")
-    return ids_service.get_gcs_state()
-
-
-@router.delete("/api/gcs/mission/{mission_id}")
-async def gcs_delete_mission(mission_id: str):
-    """Delete a saved mission from the library."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    if not ids_service.gcs.delete_mission(mission_id):
-        raise HTTPException(status_code=404, detail=f"Mission not found: {mission_id}")
-    return ids_service.get_gcs_state()
-
-
-@router.post("/api/gcs/mission/upload")
-async def gcs_upload_mission(req: GcsMissionUploadRequest,
-                             principal: Principal = Depends(require_role("analyst"))):
-    """Upload active/provided mission via MAVLink mission protocol to the flight controller."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    res = await asyncio.to_thread(
-        ids_service.gcs.upload_mission,
-        req.waypoints,
-        req.name,
-        req.rtl_after,
-        req.connection,
-        req.source_system,
-        req.vehicle_id,
-    )
-    if res.get("accepted") and res.get("waypoints"):
-        ids_service.sync_gcs_mission_to_ids(res["waypoints"])
-    res["state"] = ids_service.get_gcs_state()
-    return res
-
-
-@router.post("/api/gcs/mission/download")
-async def gcs_download_mission(req: GcsMissionDownloadRequest = GcsMissionDownloadRequest()):
-    """Pull the mission currently saved on the live DVD ArduCopter flight controller."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    res = await asyncio.to_thread(
-        ids_service.gcs.download_mission,
-        req.connection,
-        req.source_system,
-    )
-    if res.get("accepted") and res.get("waypoints"):
-        ids_service.sync_gcs_mission_to_ids(res["waypoints"])
-    res["state"] = ids_service.get_gcs_state()
-    return res
-
-
-@router.get("/api/gcs/dvd-missions")
-async def gcs_list_dvd_missions():
-    """List saved mission files discovered in the Damn Vulnerable Drone workspace."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    return {"missions": ids_service.gcs.list_dvd_missions()}
-
-
-@router.post("/api/gcs/dvd-missions/load/{mission_id}")
-async def gcs_load_dvd_mission(mission_id: str, req: GcsDvdMissionLoadRequest = GcsDvdMissionLoadRequest()):
-    """Load a saved DVD mission file into the active draft (exact coordinates or recentered on drone)."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    re_lat = None
-    re_lon = None
-    if req.recenter_to_drone:
-        pos = ids_service.get_telemetry().get("position") or {}
-        re_lat = pos.get("lat")
-        re_lon = pos.get("lon")
-    res = ids_service.gcs.load_dvd_mission(
-        mission_id,
-        recenter_lat=re_lat,
-        recenter_lon=re_lon,
-        min_alt_m=req.min_alt_m,
-    )
-    if res is None:
-        raise HTTPException(status_code=404, detail=f"DVD mission not found: {mission_id}")
-    res["state"] = ids_service.get_gcs_state()
-    return res
-
-
-@router.post("/api/gcs/dto")
-async def gcs_update_dto(patch: dict):
-    """Update Drone Tasking Order (DTO) metadata, payload task, time window, or operational bounds."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    try:
-        ids_service.gcs.update_dto(patch)
-        return ids_service.get_gcs_state()
-    except (ValueError, KeyError, TypeError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-
-@router.post("/api/gcs/dto/transition")
-async def gcs_transition_dto(req: GcsDtoTransitionRequest):
-    """Transition DTO lifecycle status (DRAFT -> SUBMITTED -> APPROVED -> ASSIGNED -> ACTIVE -> COMPLETED / ABORTED)."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    try:
-        ids_service.gcs.transition_dto(req.status, req.assigned_vehicle)
-        return ids_service.get_gcs_state()
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-
-@router.get("/api/gcs/geofences")
-async def gcs_list_geofences():
-    """Return geofences and live containment status."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    st = ids_service.get_gcs_state()
-    return {"geofences": st["geofences"], "status": st["geofence_status"]}
-
-
-@router.post("/api/gcs/geofences")
-async def gcs_add_geofence(body: dict):
-    """Add a Polygon or Circle KEEP_IN / KEEP_OUT geofence."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    try:
-        res = ids_service.gcs.add_geofence(body)
-        return {"geofence": res["geofence"], "state": ids_service.get_gcs_state()}
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-
-@router.delete("/api/gcs/geofences/{fence_id}")
-async def gcs_delete_geofence(fence_id: str):
-    """Delete a geofence by ID."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    if not ids_service.gcs.delete_geofence(fence_id):
-        raise HTTPException(status_code=404, detail=f"Geofence not found: {fence_id}")
-    return ids_service.get_gcs_state()
-
-
-@router.get("/api/gcs/geofences/export")
-async def gcs_export_geofences():
-    """Export all geofences as RFC 7946 GeoJSON with Aswasth gcs_v2 schema."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    import json as _json
-    data = export_geofences_geojson(ids_service.gcs.geofences)
-    return Response(
-        content=_json.dumps(data, indent=2),
-        media_type="application/geo+json",
-        headers={"Content-Disposition": "attachment; filename=aeroshield-geofences.geojson"},
-    )
-
-
-@router.post("/api/gcs/geofences/import")
-async def gcs_import_geofences(geojson: dict):
-    """Import geofences from an RFC 7946 GeoJSON FeatureCollection."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    try:
-        res = ids_service.gcs.import_geojson(geojson)
-        return {"imported_count": res["imported_count"], "state": ids_service.get_gcs_state()}
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-
-@router.post("/api/gcs/command")
-async def gcs_execute_command(req: GcsCommandRequest,
-                              principal: Principal = Depends(require_role("admin"))):
-    """Send an Aswasth flight command (ARM, DISARM, TAKEOFF, HOLD, RTL, LAND, START/PAUSE MISSION) to the FC."""
-    if not ids_service:
-        raise HTTPException(status_code=503, detail="IDS service not initialized")
-    res = await asyncio.to_thread(
-        ids_service.gcs.send_flight_command,
-        req.command,
-        req.altitude_m,
-        req.force,
-        req.connection,
-        req.source_system,
-        req.upload_if_needed,
-    )
-    if req.command.upper() == "AUTOPILOT_FLY" and ids_service.gcs.waypoints:
-        ids_service.sync_gcs_mission_to_ids(ids_service.gcs.waypoints)
-    res["state"] = ids_service.get_gcs_state()
-    return res
 
 
 @router.websocket("/api/ids/ws")

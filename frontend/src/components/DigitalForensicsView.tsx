@@ -1,3 +1,4 @@
+import { formatIstIsoDateTime, formatIstIsoTime, formatIstTimeFromMs } from "../utils/time";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Camera,
@@ -10,6 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { apiFetch } from "../utils/api";
+import type { InvestigationPivot } from "../types/soc";
 
 interface EvidenceItem {
   evidence_id: string;
@@ -50,7 +52,9 @@ interface VerifyResult {
   integrity_notice: string;
 }
 
-export const DigitalForensicsView: React.FC = () => {
+export const DigitalForensicsView: React.FC<{ onOpenInvestigation?: (pivot: InvestigationPivot) => void }> = ({
+  onOpenInvestigation,
+}) => {
   const [items, setItems] = useState<EvidenceItem[]>([]);
   const [custody, setCustody] = useState<CustodyRow[]>([]);
   const [selected, setSelected] = useState<EvidenceItem | null>(null);
@@ -86,7 +90,7 @@ export const DigitalForensicsView: React.FC = () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          summary: `Live forensic snapshot (${new Date().toLocaleTimeString()})`,
+          summary: `Live forensic snapshot (${formatIstTimeFromMs(Date.now())})`,
           artifact_type: "SNAPSHOT",
         }),
       });
@@ -232,7 +236,7 @@ export const DigitalForensicsView: React.FC = () => {
                     <div className="mt-1 font-medium text-white">{ev.summary}</div>
                     <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-slate-400">
                       <span>SHA-256: {ev.payload_sha256.slice(0, 14)}…</span>
-                      <span>{new Date(ev.timestamp_iso).toLocaleTimeString()}</span>
+                      <span>{formatIstIsoTime(ev.timestamp_iso)}</span>
                     </div>
                   </button>
                 ))
@@ -255,7 +259,44 @@ export const DigitalForensicsView: React.FC = () => {
                     {selected.file_path && <div className="truncate text-slate-300">Vault File (0444): <span className="text-slate-200">{selected.file_path}</span></div>}
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-[#060b16] p-3">
-                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Provenance &amp; Links</div>
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      <span>Provenance &amp; Links</span>
+                      {onOpenInvestigation && (selected.incident_ids.length > 0 || selected.source?.startsWith("ids:")) && (
+                        <div className="flex flex-wrap gap-1.5 normal-case">
+                          {selected.incident_ids.map((iid) => (
+                            <button
+                              key={iid}
+                              type="button"
+                              onClick={() =>
+                                onOpenInvestigation({
+                                  incidentId: iid,
+                                  tab: "evidence",
+                                  originLabel: "Forensics Vault",
+                                })
+                              }
+                              className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] text-sky-300 hover:bg-sky-500/20"
+                            >
+                              {iid} →
+                            </button>
+                          ))}
+                          {selected.incident_ids.length === 0 && selected.source?.startsWith("ids:") && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenInvestigation({
+                                  ruleId: selected.source.slice(4),
+                                  tab: "evidence",
+                                  originLabel: "Forensics Vault",
+                                })
+                              }
+                              className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] text-sky-300 hover:bg-sky-500/20"
+                            >
+                              Rule {selected.source.slice(4)} →
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                     <pre className="max-h-24 overflow-auto font-mono text-[10px] text-slate-300">
                       {JSON.stringify({ provenance: selected.provenance, findings: selected.finding_ids, incidents: selected.incident_ids }, null, 2)}
                     </pre>
@@ -275,7 +316,7 @@ export const DigitalForensicsView: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="bg-[#080f1e] text-[11px] font-semibold text-slate-400">
                 <tr>
-                  <th className="px-3 py-2.5">Timestamp (UTC)</th>
+                  <th className="px-3 py-2.5">Timestamp (IST)</th>
                   <th className="px-3 py-2.5">Action</th>
                   <th className="px-3 py-2.5">Evidence</th>
                   <th className="px-3 py-2.5">Actor / Role</th>
@@ -285,7 +326,7 @@ export const DigitalForensicsView: React.FC = () => {
               <tbody className="divide-y divide-slate-800/70 font-mono text-[11px]">
                 {custody.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-800/40">
-                    <td className="whitespace-nowrap px-3 py-2 text-slate-400">{new Date(c.timestamp_iso).toLocaleString()}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-slate-400">{formatIstIsoDateTime(c.timestamp_iso)}</td>
                     <td className={`px-3 py-2 font-semibold ${c.action === "TAMPER_DETECTED" ? "text-rose-300" : c.action === "VERIFIED" ? "text-emerald-300" : "text-sky-300"}`}>
                       {c.action}
                     </td>

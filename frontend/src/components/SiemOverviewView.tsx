@@ -23,6 +23,7 @@ import type {
   MissionState,
   RealtimeLogEntry,
   SecurityAlert,
+  InvestigationPivot,
   SOCIncident,
   SOCSummary,
   SourceIPRecord,
@@ -46,6 +47,7 @@ interface Props {
   history: MetricSample[];
   onAcknowledge?: (alertId: string) => void;
   onFilterQuery: (q: string) => void;
+  onOpenInvestigation?: (pivot: InvestigationPivot) => void;
   onNavigate: (tab: "discover" | "incidents" | "sources" | "attacks" | "realtime_logs" | "flight_lifecycle") => void;
 }
 
@@ -75,6 +77,7 @@ export const SiemOverviewView: React.FC<Props> = ({
   history,
   onAcknowledge,
   onFilterQuery,
+  onOpenInvestigation,
   onNavigate,
 }) => {
   const [workspace, setWorkspace] = useState<OverviewWorkspace>("map");
@@ -549,9 +552,27 @@ export const SiemOverviewView: React.FC<Props> = ({
                       <span className="truncate text-slate-300">{l.summary}</span>
                     </div>
                     {l.alert_rule_ids && l.alert_rule_ids.length > 0 ? (
-                      <span className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
-                        {l.alert_rule_ids.join(", ")}
-                      </span>
+                      <div className="flex items-center gap-1">
+                        {l.alert_rule_ids.map((rid) => (
+                          <button
+                            key={rid}
+                            type="button"
+                            onClick={() =>
+                              onOpenInvestigation
+                                ? onOpenInvestigation({
+                                    ruleId: rid,
+                                    srcIp: l.src_ip,
+                                    tab: "events",
+                                    originLabel: "Overview Telemetry",
+                                  })
+                                : onNavigate("incidents")
+                            }
+                            className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25"
+                          >
+                            {rid} →
+                          </button>
+                        ))}
+                      </div>
                     ) : (
                       <span className="text-[10px] text-slate-500">{l.proto}</span>
                     )}
@@ -602,6 +623,23 @@ export const SiemOverviewView: React.FC<Props> = ({
                           From {ip}
                           {port ? `:${port}` : ""} ({host})
                         </button>
+                        {onOpenInvestigation && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenInvestigation({
+                                ruleId: a.rule_id,
+                                alertId: a.alert_id,
+                                srcIp: ip,
+                                tab: "events",
+                                originLabel: "Overview Alerts",
+                              })
+                            }
+                            className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+                          >
+                            Investigate →
+                          </button>
+                        )}
                         {onAcknowledge && (
                           <button
                             onClick={() => onAcknowledge(a.alert_id)}

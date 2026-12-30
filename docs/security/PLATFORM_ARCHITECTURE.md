@@ -128,8 +128,11 @@ Dataset A (controlled multi-variant synthetic corpus: 3 benign runs / 60s / 1,02
 | GET | `/api/posture` | viewer | Weighted 0–100 Security Posture Score (4 pillars, grade A–F) |
 | GET | `/api/evaluation/latest` | viewer | Latest saved Dataset A + Dataset B evaluation report |
 | POST | `/api/evaluation/run` | analyst | Run multi-variant evaluation & persist JSON/MD report |
+| GET | `/api/ids/investigation/chain` | public | Unified telemetry → packet → alert → incident → evidence chain (`include_packets=false` fast mode, SQLite restart history) |
+| GET | `/api/ids/investigation/campaigns` | public | Multi-stage kill-chain grouping by `flight_session_id` or 60s idle source-IP window |
 | GET | `/api/reports/security-assessment.pdf` | viewer | Download PDF 1.4 assessment, posture, findings & mitigations |
 | GET | `/api/reports/incident/{id}.pdf` | viewer | Download PDF 1.4 incident investigation & custody report |
+| GET | `/api/reports/incident/{id}/bundle.zip` | analyst | Verifiable Forensic Case Bundle (`.zip`: `incident.json`, `evidence.jsonl`, `custody_log.jsonl`, `incident_report.pdf`, `packets.pcap`, `manifest.sha256`, `README.txt`) |
 | GET | `/api/flight/state` | viewer | Live event-driven flight state, milestones, idle suppression & active telemetry |
 | GET | `/api/flight/rules-matrix` | viewer | `R001–R014` lifecycle state compatibility matrix for DVD |
 | GET | `/api/flight/idle-alerts` | viewer | Security alerts detected while `IDLE` (`session_id=NULL`) |
@@ -139,8 +142,4 @@ Dataset A (controlled multi-variant synthetic corpus: 3 benign runs / 60s / 1,02
 | GET | `/api/flight/sessions/{id}/events` | viewer | Session-scoped state transitions & security events |
 | POST | `/api/flight/sessions/{id}/analyze` | analyst | Generate read-only 13-section post-flight security report |
 | GET | `/api/flight/sessions/{id}/report` | viewer | Retrieve latest persisted analysis report for session |
-| GET | `/api/gcs/dvd-missions` | public | Discover saved DVD mission files |
-| POST | `/api/gcs/mission/download` | public | Pull mission currently stored on DVD FC |
-| POST | `/api/gcs/mission/upload` | analyst | Upload mission to DVD FC |
-| POST | `/api/gcs/command` | admin | Execute confirmed flight command (`AUTOPILOT_FLY`, etc.) |
 | POST | `/api/ids/dvd/attack/{id}` | admin | Run authorized DVD test scenario |

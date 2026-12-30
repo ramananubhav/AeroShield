@@ -31,6 +31,275 @@ _HOP_HEADERS = {
 }
 
 
+_SIMULATOR_UI_FIX = r"""
+<style id="aeroshield-dvd-ui-fix">
+  #layoutDrawer #layoutDrawer_nav {
+    width: 248px !important;
+    min-width: 248px !important;
+    max-width: 248px !important;
+    flex: 0 0 248px !important;
+    overflow-x: hidden !important;
+  }
+  body.dvd-sidebar-collapsed #layoutDrawer #layoutDrawer_nav {
+    width: 56px !important;
+    min-width: 56px !important;
+    max-width: 56px !important;
+    flex: 0 0 56px !important;
+  }
+  #layoutDrawer_nav .dvd-sidebar-header {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+    padding: 6px 12px 10px !important;
+    overflow: hidden !important;
+  }
+  #layoutDrawer_nav .dvd-sidebar-brand {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    min-width: 0 !important;
+    flex: 1 1 auto !important;
+    overflow: hidden !important;
+  }
+  #layoutDrawer_nav .dvd-sidebar-title {
+    font-size: 11px !important;
+    line-height: 1.2 !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.02em !important;
+    white-space: normal !important;
+    word-break: normal !important;
+    overflow-wrap: normal !important;
+  }
+  #dvd-sidebar-toggle {
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 28px !important;
+    flex: 0 0 28px !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    position: relative !important;
+  }
+  #dvd-sidebar-toggle > i.material-icons {
+    display: none !important;
+  }
+  #dvd-sidebar-toggle .dvd-toggle-chevron {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 18px !important;
+    height: 18px !important;
+    transition: transform 0.2s ease !important;
+  }
+  body.dvd-sidebar-collapsed #dvd-sidebar-toggle .dvd-toggle-chevron {
+    transform: rotate(180deg) !important;
+  }
+  #layoutDrawer_nav .nav-link {
+    display: flex !important;
+    align-items: center !important;
+    gap: 10px !important;
+    padding: 10px 12px !important;
+    min-height: 40px !important;
+    font-size: 13px !important;
+    line-height: 1.25 !important;
+    white-space: nowrap !important;
+    overflow-wrap: normal !important;
+    word-break: normal !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+  #layoutDrawer_nav .drawer-menu-nested .nav-link {
+    padding: 8px 12px 8px 42px !important;
+    font-size: 12.5px !important;
+    white-space: normal !important;
+    overflow-wrap: break-word !important;
+  }
+  #layoutDrawer_nav .nav-link .nav-link-icon {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 20px !important;
+    height: 20px !important;
+    flex: 0 0 20px !important;
+    margin-right: 0 !important;
+  }
+  #layoutDrawer_nav .nav-link .drawer-collapse-arrow {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 18px !important;
+    height: 18px !important;
+    flex: 0 0 18px !important;
+    margin-left: auto !important;
+    line-height: 1 !important;
+  }
+  body.dvd-sidebar-collapsed #layoutDrawer_nav .dvd-sidebar-brand {
+    display: none !important;
+  }
+  body.dvd-sidebar-collapsed #layoutDrawer_nav .dvd-sidebar-header {
+    justify-content: center !important;
+    padding: 6px 6px 10px !important;
+  }
+  body.dvd-sidebar-collapsed #layoutDrawer_nav .nav-link {
+    justify-content: center !important;
+    padding: 10px 0 !important;
+    gap: 0 !important;
+    font-size: 0 !important;
+  }
+  body.dvd-sidebar-collapsed #layoutDrawer_nav .nav-link .nav-link-icon {
+    width: 20px !important;
+    height: 20px !important;
+    font-size: 0 !important;
+  }
+  #open_qgc {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 7px !important;
+    width: calc(100% - 20px) !important;
+    max-width: calc(100% - 20px) !important;
+    margin: 8px 10px 12px !important;
+    padding: 9px 10px !important;
+    font-size: 10.5px !important;
+    line-height: 1.2 !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.015em !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+    flex-shrink: 0 !important;
+  }
+  #open_qgc .dvd-qgc-label {
+    min-width: 0 !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+  body.dvd-sidebar-collapsed #open_qgc {
+    width: 40px !important;
+    height: 40px !important;
+    padding: 0 !important;
+    margin: 8px auto 12px !important;
+    gap: 0 !important;
+  }
+  .dvd-mi {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    line-height: 1 !important;
+    vertical-align: middle !important;
+    flex-shrink: 0 !important;
+    font-style: normal !important;
+    font-size: 0 !important;
+  }
+  .dvd-mi svg {
+    display: block !important;
+    flex-shrink: 0 !important;
+  }
+  /* Hide raw ligature text until JS swaps icons to inline SVG */
+  i.material-icons:not(.dvd-mi-ready) {
+    font-size: 0 !important;
+    width: 18px !important;
+    height: 18px !important;
+    display: inline-block !important;
+    overflow: hidden !important;
+    vertical-align: middle !important;
+  }
+</style>
+<script id="aeroshield-dvd-icon-shim">
+(function () {
+  var ICONS = {
+    chevron_left: '<path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    chevron_right: '<path d="M9 18l6-6-6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    expand_more: '<path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+    play_arrow: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
+    flag: '<path d="M5 4h9l1 2h4v9h-7l-1-2H6v7H4V4h1z" fill="currentColor"/>',
+    help_center: '<rect x="3" y="3" width="18" height="18" rx="3" fill="currentColor" opacity="0.2"/><rect x="3" y="3" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.6 9.3a2.5 2.5 0 014.8.8c0 1.7-2.4 2.1-2.4 3.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="17.1" r="1.1" fill="currentColor"/>',
+    warning: '<path d="M12 3.2L2.2 20h19.6L12 3.2z" fill="currentColor"/><path d="M12 9.5v4.6" stroke="#0f172a" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17" r="1.15" fill="#0f172a"/>',
+    support: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="12" cy="12" r="3.8" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M5.6 5.6l3.7 3.7M18.4 5.6l-3.7 3.7M18.4 18.4l-3.7-3.7M5.6 18.4l3.7-3.7" stroke="currentColor" stroke-width="1.9"/>',
+    flight_takeoff: '<path d="M2.5 19h19v2h-19v-2zm19.57-9.36c-.21-.8-1.04-1.28-1.84-1.06L14.92 10 8.02 3.57l-1.93.51 4.14 7.17-4.97 1.33-1.97-1.54-1.45.39 2.59 4.49L21 11.49c.81-.23 1.28-1.05 1.07-1.85z" fill="currentColor"/>',
+    link: '<path d="M10 13a5 5 0 007.54.54l2.1-2.1a5 5 0 00-7.07-7.07L11.4 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M14 11a5 5 0 00-7.54-.54l-2.1 2.1a5 5 0 007.07 7.07l1.17-1.17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    arrow_upward: '<path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>',
+    arrow_back: '<path d="M19 12H5M12 19l-7-7 7-7" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>'
+  };
+
+  function makeSvg(name, size) {
+    var path = ICONS[name];
+    if (!path) return null;
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" aria-hidden="true">' + path + '</svg>';
+  }
+
+  function patchIcons() {
+    var toggle = document.getElementById("dvd-sidebar-toggle");
+    if (toggle && !toggle.querySelector(".dvd-toggle-chevron")) {
+      var chevron = document.createElement("span");
+      chevron.className = "dvd-toggle-chevron dvd-mi";
+      chevron.innerHTML = makeSvg("chevron_left", 18);
+      toggle.appendChild(chevron);
+    }
+
+    var els = document.querySelectorAll("i.material-icons");
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (toggle && toggle.contains(el)) {
+        el.classList.add("dvd-mi-ready");
+        continue;
+      }
+      var name = (el.textContent || "").trim();
+      var size = el.classList.contains("dvd-qgc-icon") ? 18 : 19;
+      var svg = makeSvg(name, size);
+      if (!svg) continue;
+      var span = document.createElement("span");
+      span.className = el.className.replace(/\bmaterial-icons\b/g, "").trim() + " dvd-mi dvd-mi-ready";
+      span.setAttribute("aria-hidden", "true");
+      span.setAttribute("data-icon", name);
+      span.style.width = size + "px";
+      span.style.height = size + "px";
+      span.innerHTML = svg;
+      if (el.parentNode) el.parentNode.replaceChild(span, el);
+    }
+  }
+
+  function syncStagesFromServer() {
+    if (typeof window.setStageStatus !== "function") return;
+    fetch("/dvd-proxy/simulator/?_sync=" + Date.now(), { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.text() : ""; })
+      .then(function (html) {
+        var m = html.match(/window\.__STAGES__\s*=\s*(\[[\s\S]*?\]);/);
+        if (!m) return;
+        var list = JSON.parse(m[1]);
+        for (var i = 0; i < list.length; i++) {
+          var s = list[i];
+          var n = Number(String(s.code || "").replace("stage", ""));
+          if (!n || n < 1 || n > 5) continue;
+          var btn = document.getElementById("stage" + n);
+          if (!btn || btn.classList.contains("loading-stage-btn")) continue;
+          var nextStatus = String(s.status || "disabled").toLowerCase();
+          var curStatus = btn.classList.contains("active-stage-btn") ? "active" : (btn.disabled ? "disabled" : "enabled");
+          if (curStatus === nextStatus) continue;
+          window.setStageStatus(n, nextStatus);
+        }
+      })
+      .catch(function () {});
+  }
+
+  window.addEventListener("message", function (ev) {
+    if (ev && ev.data === "aeroshield-sync-dvd-stages") syncStagesFromServer();
+  });
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", patchIcons);
+  } else {
+    patchIcons();
+  }
+  setInterval(syncStagesFromServer, 4000);
+})();
+</script>
+"""
+
+
 def _rewrite_html(html: str, prefix: str) -> str:
     """Rewrite root-relative URLs and inject <base> + fetch shim so proxied DVD pages work in-app."""
     # Rewrite attributes href="/...", src="/...", action="/..." (skipping protocol-relative //)
@@ -65,6 +334,8 @@ def _rewrite_html(html: str, prefix: str) -> str:
     )
     if "<head>" in html and f'<base href="{prefix}/"' not in html:
         html = html.replace("<head>", f'<head>\n<base href="{prefix}/">\n{fetch_shim}', 1)
+    if prefix == "/dvd-proxy/simulator" and "</head>" in html and "aeroshield-dvd-ui-fix" not in html:
+        html = html.replace("</head>", f"{_SIMULATOR_UI_FIX}\n</head>", 1)
     return html
 
 
@@ -135,7 +406,7 @@ async def _proxy_http(site: str, path: str, request: Request) -> Response:
     resp_headers = {}
     for k, v in upstream.headers.items():
         lk = k.lower()
-        if lk in _HOP_HEADERS or lk in ("x-frame-options", "content-security-policy"):
+        if lk in _HOP_HEADERS or lk in ("x-frame-options", "content-security-policy", "server", "date"):
             continue
         if lk == "location":
             if v.startswith("/") and not v.startswith(prefix):
@@ -157,6 +428,8 @@ async def _proxy_http(site: str, path: str, request: Request) -> Response:
         content = _rewrite_html(upstream.text, prefix).encode("utf-8")
         if not lctype:
             ctype = "text/html; charset=utf-8"
+        if site == "simulator":
+            resp_headers["Cache-Control"] = "no-store"
     elif "text/css" in lctype:
         content = _rewrite_css(upstream.text, prefix).encode("utf-8")
     elif site == "gazebo" and rel_path.endswith("gz3d.gui.js"):

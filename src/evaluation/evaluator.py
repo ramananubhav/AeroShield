@@ -283,6 +283,14 @@ def _build_attack_cases() -> List[Tuple[str, str, str, Callable[[], List[UAVEven
     return cases
 
 
+def _percentile(values: List[float], pct: float) -> Optional[float]:
+    if not values:
+        return None
+    s = sorted(values)
+    idx = min(len(s) - 1, max(0, int(math.ceil((pct / 100.0) * len(s)) - 1)))
+    return round(float(s[idx]), 3)
+
+
 def _safe_div(a: float, b: float) -> float:
     return round(a / b, 4) if b > 0 else 0.0
 
@@ -381,9 +389,13 @@ def run_controlled_evaluation(live_benign_stats: Optional[dict] = None) -> Dict[
             "f1_score": rf1,
             "fpr": rfpr,
             "avg_processing_ms": round(sum(lats) / len(lats), 3) if lats else None,
+            "p50_processing_ms": _percentile(lats, 50),
+            "p95_processing_ms": _percentile(lats, 95),
+            "p99_processing_ms": _percentile(lats, 99),
             "mitre_ics": get_mitre_for_rule(rid),
         })
 
+    all_lats = [float(x["processing_ms"]) for x in case_results if x.get("processing_ms") is not None]
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "methodology_note": (
@@ -404,6 +416,9 @@ def run_controlled_evaluation(live_benign_stats: Optional[dict] = None) -> Dict[
             "recall": rec,
             "f1_score": f1,
             "fpr": fpr,
+            "latency_p50_ms": _percentile(all_lats, 50),
+            "latency_p95_ms": _percentile(all_lats, 95),
+            "latency_p99_ms": _percentile(all_lats, 99),
             "per_rule": rule_rows,
             "cases": case_results,
         },
@@ -431,16 +446,18 @@ def save_evaluation_report(report: Dict[str, Any], json_path: Path = REPORT_JSON
         f"- Attack variants tested: **{cs['attack_cases_total']}** across R001–R014",
         f"- **TP:** {cs['tp']} | **FP:** {cs['fp']} | **FN:** {cs['fn']} | **TN:** {cs['tn']}",
         f"- **Precision:** {cs['precision']:.4f} | **Recall:** {cs['recall']:.4f} | **F1-score:** {cs['f1_score']:.4f} | **FPR:** {cs['fpr']:.4f}",
+        f"- **Processing Latency (Dataset A):** p50 `{cs.get('latency_p50_ms')} ms` | p95 `{cs.get('latency_p95_ms')} ms` | p99 `{cs.get('latency_p99_ms')} ms`",
         "",
-        "| Rule | Variants | TP | FP | FN | TN | Precision | Recall | F1 | FPR | MITRE ATT&CK (ICS) |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
+        "| Rule | Variants | TP | FP | FN | TN | Precision | Recall | F1 | FPR | p50/p95 ms | MITRE ATT&CK (ICS) |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     for r in cs["per_rule"]:
         mi = r["mitre_ics"]
         mt = f"{mi['technique_id']} ({mi['technique_name']})" if mi.get("mapped") else "Unmapped"
+        lat_cell = f"{r.get('p50_processing_ms')}/{r.get('p95_processing_ms')}" if r.get("p50_processing_ms") is not None else "—"
         lines.append(
             f"| {r['rule_id']} | {r['variants']} | {r['tp']} | {r['fp']} | {r['fn']} | {r['tn']} "
-            f"| {r['precision']:.2f} | {r['recall']:.2f} | {r['f1_score']:.2f} | {r['fpr']:.2f} | {mt} |"
+            f"| {r['precision']:.2f} | {r['recall']:.2f} | {r['f1_score']:.2f} | {r['fpr']:.2f} | {lat_cell} | {mt} |"
         )
     lines.extend([
         "",

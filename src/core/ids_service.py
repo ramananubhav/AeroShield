@@ -21,6 +21,7 @@ compatibility and auditability but are not constructed or run here.
 
 import csv
 import io
+import json
 import socket
 import subprocess
 import threading
@@ -38,7 +39,6 @@ from src.core.wireshark_inspector import (
     ensure_lua_dissector,
 )
 from src.core.dvd_solutions import get_dvd_solution_metadata
-from src.core.aswasth_gcs import AswasthGCSService
 from src.core.db import PlatformDB
 from src.assessment.scanner import VulnerabilityAssessmentService
 from src.flight import FlightLifecycleManager
@@ -220,7 +220,6 @@ class IDSService:
         self.mavproxy_tap = None
         self.wireshark = WiresharkMavlinkInspector()
         self.dvd_client = DVDServiceClient()
-        self.gcs = AswasthGCSService()
         self.db = PlatformDB()
         self.assessment = VulnerabilityAssessmentService(self.db)
         self.incidents_mgr = IncidentManager(self.db)
@@ -377,6 +376,19 @@ class IDSService:
         cap["dvd_network"] = self.dvd_client.discover_network()
         return cap
 
+    def _effective_flight_phase(self) -> str:
+        """Return 'IDLE' when FC heartbeat confirms disarmed idle; else engine phase."""
+        fl = getattr(self, "flight_lifecycle", None)
+        if fl is not None:
+            snap = fl.get_state_snapshot(self.telemetry)
+            if (
+                snap.get("state") == "IDLE"
+                and not snap.get("armed")
+                and snap.get("heartbeat_age_s") is not None
+            ):
+                return "IDLE"
+        return self.engine.level3.get_flight_phase()
+
     def get_status(self, drone_id: str = "UAV-01") -> dict:
         """Get monitoring status (canonical flight phase)."""
         listener_stats = self.listener.get_stats() if self.listener else {}
@@ -388,7 +400,7 @@ class IDSService:
             "drone_id": drone_id,
             "message_count": self.message_count,
             "alert_count": len(self.alerts),
-            "flight_state": self.engine.level3.get_flight_phase(),
+            "flight_state": self._effective_flight_phase(),
             "listener_stats": listener_stats,
             "capture": capture_stats,
             "telemetry": self.get_telemetry(),
@@ -632,6 +644,19 @@ class IDSService:
             ev_id: Optional[str] = None
             if self.is_running and self.auto_forensics_on_live:
                 try:
+                    compact_trigger = None
+                    if isinstance(event_snapshot, dict):
+                        compact_trigger = {
+                            k: event_snapshot.get(k)
+                            for k in (
+                                "event_id", "timestamp", "event_type", "message_type",
+                                "source_ip", "source_port", "source_host",
+                                "system_id", "component_id", "flight_mode", "armed",
+                                "position", "velocity", "battery", "gps_quality",
+                                "attitude", "command",
+                            )
+                            if event_snapshot.get(k) is not None
+                        }
                     ev_rec = self.forensics.record_evidence(
                         artifact_type="ALERT",
                         source=f"ids:{alert.rule_id}",
@@ -643,8 +668,11 @@ class IDSService:
                             "severity": alert.severity,
                             "confidence": alert.confidence,
                             "description": alert.description,
+                            "detection_latency_ms": float(alert.detection_latency_ms or 0.0),
                             "supporting_data": alert.supporting_data,
                             "reason_codes": list(ev.reason_codes) if ev else [],
+                            "supporting_features": dict(ev.supporting_features) if ev else {},
+                            "trigger_event": compact_trigger,
                             "flight_session_id": active_flight_sid,
                         },
                         provenance={
@@ -655,12 +683,15 @@ class IDSService:
                             "flight_session_id": active_flight_sid,
                             "collector": "IDSService",
                         },
+                        incident_ids=[f"INC-{alert.drone_id}-{alert.rule_id}"],
                         actor="ids-engine",
                         actor_role="system",
                         write_vault_file=False,
                         flight_session_id=active_flight_sid,
                     )
                     ev_id = ev_rec.get("evidence_id")
+                    if ev_id and alert.alert_id in self.alert_forensics:
+                        self.alert_forensics[alert.alert_id]["evidence_id"] = ev_id
                 except Exception as exc:
                     logger.warning("Failed to persist alert evidence in forensics vault: %s", exc)
             try:
@@ -972,7 +1003,7 @@ class IDSService:
         return {
             "mission_state": self.telemetry.get("mission_state"),
             "current_waypoint": self.telemetry.get("current_waypoint"),
-            "flight_phase": l3.get_flight_phase(),
+            "flight_phase": self._effective_flight_phase(),
             "planned_waypoints": len(l3.planned_waypoints),
             "waypoints": [
                 {"lat": wp[0], "lon": wp[1], "alt": wp[2]}
@@ -1065,6 +1096,89 @@ class IDSService:
             return {"status": status, "analyst": None, "updated_at": alert.timestamp, "notes": []}
         return triage
 
+    def _load_incident_enrichment(self) -> tuple[Dict[str, dict], Dict[str, int]]:
+        """Read-only SQLite overlay for authoritative incident lifecycle, risk, and evidence counts."""
+        db_incidents: Dict[str, dict] = {}
+        ev_by_source: Dict[str, int] = {}
+        try:
+            with self.db.connect() as conn:
+                for row in conn.execute(
+                    "SELECT incident_id, status, risk_score, analyst, notes_json, evidence_ids_json, flight_session_id FROM incidents"
+                ).fetchall():
+                    db_incidents[row["incident_id"]] = {
+                        "status": row["status"],
+                        "risk_score": float(row["risk_score"] or 0.0),
+                        "analyst": row["analyst"],
+                        "notes": json.loads(row["notes_json"] or "[]"),
+                        "evidence_ids": json.loads(row["evidence_ids_json"] or "[]"),
+                        "flight_session_id": row["flight_session_id"],
+                    }
+                for row in conn.execute(
+                    "SELECT source, COUNT(*) AS cnt FROM evidence_records WHERE artifact_type='ALERT' GROUP BY source"
+                ).fetchall():
+                    ev_by_source[str(row["source"])] = int(row["cnt"])
+        except Exception:
+            pass
+        return db_incidents, ev_by_source
+
+    def _query_evidence_for_chain(
+        self,
+        rule_ids: List[str],
+        incident_id: Optional[str] = None,
+        alert_id: Optional[str] = None,
+        limit: int = 40,
+    ) -> List[dict]:
+        """Read-only query for SHA-256/HMAC evidence records linked explicitly or by alert/rule provenance."""
+        out: List[dict] = []
+        seen: set[str] = set()
+        try:
+            with self.db.connect() as conn:
+                rows = conn.execute(
+                    "SELECT evidence_id, seq, artifact_type, source, summary, payload_json, provenance_json, "
+                    "payload_sha256, entry_hash, prev_hash, manifest_hmac, incident_ids_json, flight_session_id, "
+                    "timestamp, timestamp_iso FROM evidence_records ORDER BY seq DESC LIMIT 400"
+                ).fetchall()
+                for row in rows:
+                    eid = row["evidence_id"]
+                    if eid in seen:
+                        continue
+                    inc_ids = json.loads(row["incident_ids_json"] or "[]")
+                    payload = json.loads(row["payload_json"] or "{}")
+                    src = str(row["source"] or "")
+                    matched = False
+                    if alert_id and payload.get("alert_id") == alert_id:
+                        matched = True
+                    elif incident_id and incident_id in inc_ids:
+                        matched = True
+                    elif rule_ids and src in {f"ids:{rid}" for rid in rule_ids}:
+                        matched = True
+                    if not matched:
+                        continue
+                    seen.add(eid)
+                    out.append({
+                        "evidence_id": eid,
+                        "seq": row["seq"],
+                        "artifact_type": row["artifact_type"],
+                        "source": src,
+                        "summary": row["summary"],
+                        "alert_id": payload.get("alert_id"),
+                        "rule_id": payload.get("rule_id") or (src[4:] if src.startswith("ids:") else None),
+                        "payload_sha256": row["payload_sha256"],
+                        "entry_hash": row["entry_hash"],
+                        "prev_hash": row["prev_hash"],
+                        "hmac_present": bool(row["manifest_hmac"]),
+                        "incident_ids": inc_ids,
+                        "flight_session_id": row["flight_session_id"] or payload.get("flight_session_id"),
+                        "provenance": json.loads(row["provenance_json"] or "{}"),
+                        "timestamp": row["timestamp"],
+                        "timestamp_iso": row["timestamp_iso"],
+                    })
+                    if len(out) >= limit:
+                        break
+        except Exception:
+            pass
+        return out
+
     def get_soc_incidents(self, status: Optional[str] = None,
                           severity: Optional[str] = None) -> dict:
         """Correlate raw alerts into SOC incidents grouped by (drone_id, rule_id, category)."""
@@ -1072,6 +1186,8 @@ class IDSService:
         if cached is not None and cached[0] == self._alert_version:
             all_incidents = cached[1]
         else:
+            from src.security.mitre_ics import get_mitre_for_rule
+            db_incidents, ev_by_source = self._load_incident_enrichment()
             grouped: Dict[tuple, dict] = {}
             for alert in self.alerts:
                 triage = self._alert_triage_info(alert)
@@ -1080,8 +1196,9 @@ class IDSService:
                 key = (alert.drone_id, alert.rule_id, alert.category)
 
                 if key not in grouped:
+                    iid = f"INC-{alert.drone_id}-{alert.rule_id}"
                     grouped[key] = {
-                        "incident_id": f"INC-{alert.drone_id}-{alert.rule_id}",
+                        "incident_id": iid,
                         "drone_id": alert.drone_id,
                         "rule_id": alert.rule_id,
                         "rule_name": spec.name if spec else alert.rule_id,
@@ -1099,10 +1216,15 @@ class IDSService:
                         "latest_description": alert.description,
                         "source_ips": set(),
                         "flight_session_id": (alert.supporting_data or {}).get("flight_session_id"),
+                        "flight_session_ids": set(),
                         "latest_source_ip": None,
                         "latest_source_port": None,
                         "latest_source_host": None,
                         "status": triage["status"],
+                        "lifecycle_status": "DETECTED",
+                        "risk_score": 0.0,
+                        "evidence_count": 0,
+                        "mitre_ics": get_mitre_for_rule(alert.rule_id),
                         "analyst": triage.get("analyst"),
                         "notes": list(triage.get("notes") or []),
                         "_latency_sum": 0.0,
@@ -1117,6 +1239,10 @@ class IDSService:
                 inc["latest_alert_id"] = alert.alert_id
                 inc["latest_description"] = alert.description
                 inc["alert_ids"].append(alert.alert_id)
+                sid = (alert.supporting_data or {}).get("flight_session_id")
+                if sid:
+                    inc["flight_session_ids"].add(str(sid))
+                    inc["flight_session_id"] = str(sid)
                 s_ip = (alert.supporting_data or {}).get("source_ip")
                 s_port = (alert.supporting_data or {}).get("source_port")
                 s_host = (alert.supporting_data or {}).get("source_host")
@@ -1138,6 +1264,26 @@ class IDSService:
                 count = max(inc["count"], 1)
                 inc["avg_latency_ms"] = round(inc.pop("_latency_sum") / count, 3)
                 inc["source_ips"] = sorted(inc["source_ips"])
+                inc["flight_session_ids"] = sorted(inc["flight_session_ids"])
+                default_lc = "CORRELATED" if inc["count"] >= 2 else "DETECTED"
+                db_ov = db_incidents.get(inc["incident_id"])
+                if db_ov:
+                    inc["lifecycle_status"] = db_ov["status"] or default_lc
+                    inc["risk_score"] = round(float(db_ov.get("risk_score") or 0.0), 1)
+                    if db_ov["status"] in ("INVESTIGATING", "RESOLVED", "FALSE_POSITIVE"):
+                        inc["status"] = db_ov["status"]
+                        if db_ov["status"] != "OPEN":
+                            inc["open_count"] = 0
+                    inc["analyst"] = db_ov.get("analyst") or inc["analyst"]
+                    if db_ov.get("notes"):
+                        inc["notes"] = list(db_ov["notes"])
+                    if db_ov.get("flight_session_id") and not inc["flight_session_id"]:
+                        inc["flight_session_id"] = db_ov["flight_session_id"]
+                    linked_ev = len(db_ov.get("evidence_ids") or [])
+                else:
+                    inc["lifecycle_status"] = default_lc
+                    linked_ev = 0
+                inc["evidence_count"] = max(linked_ev, ev_by_source.get(f"ids:{inc['rule_id']}", 0))
                 all_incidents.append(inc)
 
             all_incidents.sort(key=lambda x: (SEVERITY_RANK.get(x["highest_severity"], 0), x["last_seen"]), reverse=True)
@@ -1150,7 +1296,12 @@ class IDSService:
 
         filtered = [
             inc for inc in all_incidents
-            if (not status_u or inc["status"] == status_u)
+            if (
+                not status_u
+                or inc["status"] == status_u
+                or inc.get("lifecycle_status") == status_u
+                or (status_u == "OPEN" and inc["status"] in ("OPEN", "DETECTED", "CORRELATED"))
+            )
             and (not sev_u or inc["highest_severity"] == sev_u)
         ]
         return {"incidents": filtered, "total": len(filtered)}
@@ -1260,6 +1411,593 @@ class IDSService:
             "triggered_events": triggered_events,
             "packet_logs": tshark_res,
         }
+
+    def get_investigation_chain(
+        self,
+        incident_id: Optional[str] = None,
+        alert_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        src_ip: Optional[str] = None,
+        rule_id: Optional[str] = None,
+        query: str = "",
+        start_ts: Optional[float] = None,
+        end_ts: Optional[float] = None,
+        log_source: str = "live",
+        limit: int = 80,
+        include_packets: bool = True,
+    ) -> dict:
+        """Build a unified telemetry -> packet -> alert -> incident -> evidence investigation chain."""
+        all_incs = self.get_soc_incidents()["incidents"]
+        focused_inc = next((i for i in all_incs if incident_id and i["incident_id"] == incident_id), None)
+        focused_alert = next((a for a in self.alerts if alert_id and a.alert_id == alert_id), None)
+        if focused_alert and not focused_inc:
+            focused_inc = next(
+                (i for i in all_incs if i["rule_id"] == focused_alert.rule_id and i["drone_id"] == focused_alert.drone_id),
+                None,
+            )
+
+        # Parse simple expression clauses (supports `field == val`, `field != val`, `field:val`, `-field:val`, keywords)
+        clauses: List[tuple[str, str, str]] = []
+        raw_q = (query or "").strip()
+        if raw_q:
+            parts = [p.strip() for p in raw_q.replace("&&", " AND ").split(" AND ") if p.strip()]
+            for p in parts:
+                if "==" in p:
+                    k, v = p.split("==", 1)
+                    clauses.append((k.strip().lower(), "eq", v.strip().strip("'\"").lower()))
+                elif "!=" in p:
+                    k, v = p.split("!=", 1)
+                    clauses.append((k.strip().lower(), "ne", v.strip().strip("'\"").lower()))
+                else:
+                    for tok in p.split():
+                        neg = tok.startswith("-")
+                        t = tok[1:] if neg else tok
+                        if ":" in t:
+                            k, v = t.split(":", 1)
+                            clauses.append((k.strip().lower(), "ne" if neg else "eq", v.strip().lower()))
+                        elif t:
+                            clauses.append(("*", "ne" if neg else "has", t.lower()))
+
+        def _matches(fields: Dict[str, str], hay: str) -> bool:
+            for k, op, v in clauses:
+                if k == "*":
+                    hit = v in hay
+                else:
+                    alias = {
+                        "ip": "ip.src", "src": "ip.src", "ip.src": "ip.src", "src_ip": "ip.src",
+                        "rule": "rule.id", "rule.id": "rule.id", "rule_id": "rule.id",
+                        "sev": "severity", "severity": "severity",
+                        "msg": "mavlink.msg", "type": "mavlink.msg", "mavlink.msg": "mavlink.msg",
+                        "mode": "flight.mode", "flight.mode": "flight.mode",
+                        "session": "flight.session", "flight.session": "flight.session",
+                        "sysid": "mavlink.sysid", "mavlink.sysid": "mavlink.sysid",
+                        "status": "status",
+                    }.get(k, k)
+                    actual = fields.get(alias, "").lower()
+                    hit = (v == actual) if op in ("eq", "ne") and alias in ("severity", "mavlink.sysid", "rule.id", "status") else (v in actual)
+                    if alias == "ip.src" and not hit:
+                        hit = v in fields.get("ip.src", "").lower()
+                if op in ("eq", "has") and not hit:
+                    return False
+                if op == "ne" and hit:
+                    return False
+            return True
+
+        eff_rule_ids = [rule_id] if rule_id else ([focused_inc["rule_id"]] if focused_inc else [])
+        eff_ips = [src_ip] if src_ip else (list(focused_inc.get("source_ips") or []) if focused_inc else [])
+        eff_session = session_id or (focused_inc.get("flight_session_id") if focused_inc and not alert_id else None)
+
+        matched_alerts = []
+        for a in self.alerts:
+            if start_ts and a.timestamp < start_ts:
+                continue
+            if end_ts and a.timestamp > end_ts:
+                continue
+            if focused_inc and a.rule_id != focused_inc["rule_id"]:
+                continue
+            if rule_id and a.rule_id != rule_id:
+                continue
+            sd = a.supporting_data or {}
+            a_ip = str(sd.get("source_ip") or "")
+            a_sid = str(sd.get("flight_session_id") or "")
+            if src_ip and a_ip != src_ip:
+                continue
+            if session_id and a_sid != session_id:
+                continue
+            fmap = {
+                "ip.src": a_ip,
+                "rule.id": a.rule_id,
+                "severity": a.severity,
+                "mavlink.msg": str(sd.get("message_type") or sd.get("event_type") or ""),
+                "flight.mode": str(sd.get("flight_mode") or ""),
+                "flight.session": a_sid,
+                "mavlink.sysid": str(sd.get("system_id") or ""),
+            }
+            if clauses and not _matches(fmap, f"{a.alert_id} {a.rule_id} {a.description} {a_ip}".lower()):
+                continue
+            matched_alerts.append(a)
+
+        matched_alerts.sort(key=lambda x: x.timestamp, reverse=True)
+
+        # Build telemetry window from ring buffer
+        with self._lock:
+            log_snapshot = list(self.realtime_logs)
+
+        matched_logs = []
+        win_min = start_ts
+        win_max = end_ts
+        if focused_alert and not win_min and not win_max:
+            win_min = focused_alert.timestamp - 3.0
+            win_max = focused_alert.timestamp + 3.0
+        elif focused_inc and not win_min and not win_max:
+            win_min = max(0.0, float(focused_inc["first_seen"]) - 3.0)
+            win_max = float(focused_inc["last_seen"]) + 3.0
+
+        for entry in log_snapshot:
+            ets = float(entry.get("ts") or 0.0)
+            if win_min and ets < win_min:
+                continue
+            if win_max and ets > win_max:
+                continue
+            e_ip = str(entry.get("src_ip") or "")
+            if src_ip and e_ip != src_ip:
+                continue
+            if eff_ips and focused_inc and e_ip not in eff_ips and not entry.get("alert_rule_ids"):
+                continue
+            if clauses:
+                efmap = {
+                    "ip.src": e_ip,
+                    "rule.id": " ".join(entry.get("alert_rule_ids") or []),
+                    "severity": str(entry.get("highest_severity") or "INFO"),
+                    "mavlink.msg": str(entry.get("msg_type") or ""),
+                    "mavlink.sysid": str(entry.get("sysid") or ""),
+                }
+                if not _matches(efmap, f"{e_ip} {entry.get('msg_type')} {entry.get('summary')}".lower()):
+                    continue
+            matched_logs.append(entry)
+
+        # Build 24-bucket dual-series histogram across full available window (so user sees spikes)
+        hist_ts_vals = [float(x.get("ts") or 0.0) for x in log_snapshot] + [a.timestamp for a in self.alerts]
+        if start_ts and end_ts and end_ts > start_ts:
+            h_min, h_max = float(start_ts), float(end_ts)
+        elif hist_ts_vals:
+            h_min, h_max = min(hist_ts_vals), max(hist_ts_vals)
+            if h_max - h_min < 10.0:
+                h_min = h_max - 10.0
+        else:
+            now_ts = time.time()
+            h_min, h_max = now_ts - 60.0, now_ts
+
+        n_buckets = 24
+        step = max((h_max - h_min) / n_buckets, 0.5)
+        buckets = [
+            {
+                "idx": idx,
+                "start_ts": round(h_min + idx * step, 3),
+                "end_ts": round(h_min + (idx + 1) * step, 3),
+                "telemetry_count": 0,
+                "alert_count": 0,
+                "critical_count": 0,
+            }
+            for idx in range(n_buckets)
+        ]
+        for entry in log_snapshot:
+            ets = float(entry.get("ts") or 0.0)
+            if h_min <= ets <= h_max:
+                bi = min(n_buckets - 1, max(0, int((ets - h_min) / step)))
+                buckets[bi]["telemetry_count"] += 1
+        for a in self.alerts:
+            if h_min <= a.timestamp <= h_max:
+                bi = min(n_buckets - 1, max(0, int((a.timestamp - h_min) / step)))
+                buckets[bi]["alert_count"] += 1
+                if a.severity == "CRITICAL":
+                    buckets[bi]["critical_count"] += 1
+
+        # Build SPI facets from current alert + telemetry pool
+        def _top_counts(values: List[str], top_n: int = 6) -> List[dict]:
+            counts: Dict[str, int] = {}
+            for val in values:
+                if val:
+                    counts[val] = counts.get(val, 0) + 1
+            return [{"value": k, "count": v} for k, v in sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:top_n]]
+
+        facets = {
+            "ip.src": _top_counts([str((a.supporting_data or {}).get("source_ip") or "") for a in matched_alerts] + [str(e.get("src_ip") or "") for e in matched_logs]),
+            "rule.id": _top_counts([a.rule_id for a in matched_alerts]),
+            "severity": _top_counts([a.severity for a in matched_alerts]),
+            "mavlink.msg": _top_counts([str(e.get("msg_type") or "") for e in matched_logs]),
+            "flight.session": _top_counts([str((a.supporting_data or {}).get("flight_session_id") or "") for a in matched_alerts]),
+        }
+
+        # Filter live incidents list; also surface SQLite-persisted incidents (read-only) so
+        # analysts still see prior triaged incidents and SHA-256 evidence after a server restart.
+        matched_incs = [
+            inc for inc in all_incs
+            if (not incident_id or inc["incident_id"] == incident_id)
+            and (not rule_id or inc["rule_id"] == rule_id)
+            and (not src_ip or src_ip in (inc.get("source_ips") or []))
+            and (not session_id or session_id in (inc.get("flight_session_ids") or []) or inc.get("flight_session_id") == session_id)
+        ]
+
+        persisted_incs: List[dict] = []
+        live_ids = {i["incident_id"] for i in all_incs}
+        try:
+            from src.security.mitre_ics import get_mitre_for_rule
+            _, ev_by_source = self._load_incident_enrichment()
+            for row in self.incidents_mgr.list_incidents(limit=100):
+                if row["incident_id"] in live_ids:
+                    continue
+                prid = str(row.get("primary_rule_id") or "")
+                spec = RULE_SPECS.get(prid)
+                legacy_st = "OPEN" if row["status"] in ("DETECTED", "CORRELATED") else row["status"]
+                p_inc = {
+                    "incident_id": row["incident_id"],
+                    "drone_id": row.get("drone_id", "UAV-01"),
+                    "rule_id": prid,
+                    "rule_name": spec.name if spec else str(row.get("title") or prid),
+                    "category": row.get("category", "UNKNOWN"),
+                    "tactic": row.get("tactic", ""),
+                    "technique": row.get("technique", ""),
+                    "playbook": row.get("playbook", ""),
+                    "highest_severity": row.get("highest_severity", "MEDIUM"),
+                    "count": int(row.get("alert_count") or 0),
+                    "open_count": int(row.get("alert_count") or 0) if legacy_st == "OPEN" else 0,
+                    "first_seen": float(row.get("first_seen") or 0.0),
+                    "last_seen": float(row.get("last_seen") or 0.0),
+                    "latest_alert_id": (row.get("alert_ids") or [""])[-1] if row.get("alert_ids") else "",
+                    "alert_ids": list(row.get("alert_ids") or []),
+                    "latest_description": (row.get("timeline") or [{}])[0].get("detail") or f"Persisted incident for {prid}",
+                    "avg_latency_ms": 0.0,
+                    "source_ips": list(row.get("source_ips") or []),
+                    "flight_session_id": row.get("flight_session_id"),
+                    "flight_session_ids": [row["flight_session_id"]] if row.get("flight_session_id") else [],
+                    "status": legacy_st,
+                    "lifecycle_status": row["status"],
+                    "risk_score": round(float(row.get("risk_score") or 0.0), 1),
+                    "evidence_count": max(len(row.get("evidence_ids") or []), ev_by_source.get(f"ids:{prid}", 0)),
+                    "mitre_ics": get_mitre_for_rule(prid),
+                    "analyst": row.get("analyst"),
+                    "notes": list(row.get("notes") or []),
+                    "persisted": True,
+                }
+                if (
+                    (not incident_id or p_inc["incident_id"] == incident_id)
+                    and (not rule_id or p_inc["rule_id"] == rule_id)
+                    and (not src_ip or src_ip in p_inc["source_ips"])
+                    and (not session_id or p_inc["flight_session_id"] == session_id)
+                ):
+                    persisted_incs.append(p_inc)
+        except Exception:
+            pass
+
+        if not focused_inc and incident_id:
+            focused_inc = next((p for p in persisted_incs if p["incident_id"] == incident_id), None)
+            if focused_inc:
+                eff_rule_ids = [focused_inc["rule_id"]]
+                eff_ips = list(focused_inc.get("source_ips") or [])
+                if focused_inc.get("first_seen") and focused_inc.get("last_seen"):
+                    win_min = win_min or max(0.0, float(focused_inc["first_seen"]) - 3.0)
+                    win_max = win_max or (float(focused_inc["last_seen"]) + 3.0)
+
+        if not facets["ip.src"] and persisted_incs:
+            facets["ip.src"] = _top_counts([ip for p in persisted_incs for ip in p["source_ips"]])
+        if not facets["rule.id"] and persisted_incs:
+            facets["rule.id"] = _top_counts([p["rule_id"] for p in persisted_incs])
+        if not facets["severity"] and persisted_incs:
+            facets["severity"] = _top_counts([p["highest_severity"] for p in persisted_incs])
+        if not facets["flight.session"] and persisted_incs:
+            facets["flight.session"] = _top_counts([str(p["flight_session_id"] or "") for p in persisted_incs])
+
+        # Build rich alert cards with embedded triggering telemetry snapshot
+        alert_cards = []
+        for a in matched_alerts[:limit]:
+            forensic = self.alert_forensics.get(a.alert_id) or {}
+            alert_cards.append({
+                "alert_id": a.alert_id,
+                "incident_id": f"INC-{a.drone_id}-{a.rule_id}",
+                "timestamp": a.timestamp,
+                "rule_id": a.rule_id,
+                "category": a.category,
+                "severity": a.severity,
+                "confidence": a.confidence,
+                "title": a.title,
+                "description": a.description,
+                "detection_latency_ms": a.detection_latency_ms,
+                "indicators": list(a.indicators),
+                "supporting_data": dict(a.supporting_data or {}),
+                "reason_codes": list(forensic.get("reason_codes") or []),
+                "supporting_features": dict(forensic.get("supporting_features") or {}),
+                "detector_evidence": dict(forensic.get("detector_evidence") or {}),
+                "evidence_id": forensic.get("evidence_id"),
+                "flight_session_id": forensic.get("flight_session_id") or (a.supporting_data or {}).get("flight_session_id"),
+                "trigger_event": forensic.get("event"),
+                "triage": self._alert_triage_info(a),
+            })
+
+        # Select TShark packets windowed tightly around the pivot (skip subprocess for fast Queue loads)
+        if include_packets:
+            tlog_path = self.get_mavproxy_tap().tlog_path
+            pkt_ips = [src_ip] if src_ip else eff_ips
+            pkts, active_src = self.wireshark.select_packets(
+                source=log_source,
+                source_ips=pkt_ips,
+                min_ts=win_min,
+                max_ts=win_max,
+                limit=limit,
+                tlog_path=tlog_path,
+            )
+            tshark_res = self.wireshark.dissect(pkts, display_filter="", limit=limit)
+            tshark_res["source"] = active_src
+        else:
+            tshark_res = {
+                "tshark_available": True,
+                "lua_dissector": "mavlink_2_common.lua",
+                "source": log_source,
+                "packet_count": 0,
+                "packets": [],
+                "sessions": [],
+                "spi_facets": {},
+            }
+
+        # Read-only forensic evidence lookup
+        chain_rule_ids = eff_rule_ids or sorted({a.rule_id for a in matched_alerts[:20]})
+        evidence = self._query_evidence_for_chain(
+            rule_ids=chain_rule_ids,
+            incident_id=focused_inc["incident_id"] if focused_inc else incident_id,
+            alert_id=alert_id,
+            limit=40,
+        )
+
+        # If live alert memory was cleared by a restart, reconstruct read-only alert cards
+        # directly from verified SHA-256 ALERT evidence rows in SQLite (zero fabricated data).
+        if not alert_cards and evidence:
+            try:
+                with self.db.connect() as conn:
+                    ev_ids = [e["evidence_id"] for e in evidence if e.get("artifact_type") == "ALERT"][:limit]
+                    if ev_ids:
+                        placeholders = ",".join("?" for _ in ev_ids)
+                        rows = conn.execute(
+                            f"SELECT evidence_id, payload_json, provenance_json, timestamp, flight_session_id "
+                            f"FROM evidence_records WHERE evidence_id IN ({placeholders}) ORDER BY seq DESC",
+                            ev_ids,
+                        ).fetchall()
+                        for row in rows:
+                            payload = json.loads(row["payload_json"] or "{}")
+                            prov = json.loads(row["provenance_json"] or "{}")
+                            sd = dict(payload.get("supporting_data") or {})
+                            if not sd.get("source_ip") and prov.get("src_ip"):
+                                sd["source_ip"] = prov.get("src_ip")
+                            if not sd.get("source_port") and prov.get("src_port") is not None:
+                                sd["source_port"] = prov.get("src_port")
+                            if not sd.get("source_host") and prov.get("src_host"):
+                                sd["source_host"] = prov.get("src_host")
+                            rid = str(payload.get("rule_id") or "")
+                            if rule_id and rid != rule_id:
+                                continue
+                            if src_ip and str(sd.get("source_ip") or "") != src_ip:
+                                continue
+                            stored_trig = payload.get("trigger_event")
+                            trig_ev = dict(stored_trig) if isinstance(stored_trig, dict) else {
+                                "event_id": str(payload.get("alert_id") or row["evidence_id"]),
+                                "timestamp": float(row["timestamp"] or 0.0),
+                                "event_type": "PERSISTED_ALERT_EVIDENCE",
+                                "message_type": str(sd.get("message_type") or "EVIDENCE"),
+                                "source_ip": str(sd.get("source_ip") or ""),
+                                "source_port": int(sd.get("source_port") or 0),
+                                "source_host": str(sd.get("source_host") or "persisted-vault"),
+                                "system_id": sd.get("system_id"),
+                                "component_id": sd.get("component_id"),
+                                "flight_mode": sd.get("flight_mode"),
+                                "armed": sd.get("armed"),
+                                "raw_payload": sd,
+                            }
+                            alert_cards.append({
+                                "alert_id": str(payload.get("alert_id") or row["evidence_id"]),
+                                "incident_id": f"INC-{prov.get('drone_id', 'UAV-01')}-{rid}",
+                                "timestamp": float(row["timestamp"] or 0.0),
+                                "rule_id": rid,
+                                "category": str(payload.get("category") or ""),
+                                "severity": str(payload.get("severity") or "MEDIUM"),
+                                "confidence": float(payload.get("confidence") or 0.0),
+                                "title": rid,
+                                "description": str(payload.get("description") or ""),
+                                "detection_latency_ms": float(payload.get("detection_latency_ms") or sd.get("detection_latency_ms") or 0.0),
+                                "indicators": list(payload.get("reason_codes") or []),
+                                "supporting_data": sd,
+                                "reason_codes": list(payload.get("reason_codes") or []),
+                                "supporting_features": dict(payload.get("supporting_features") or {}),
+                                "detector_evidence": {},
+                                "evidence_id": row["evidence_id"],
+                                "flight_session_id": row["flight_session_id"] or payload.get("flight_session_id"),
+                                "trigger_event": trig_ev,
+                                "persisted": True,
+                            })
+            except Exception:
+                pass
+
+        # Correlation chain summary for focused view
+        risk_exp = self.engine.fusion.get_explanation()
+        inc_for_chain = focused_inc or (matched_incs[0] if len(matched_incs) == 1 else None)
+        eff_alert_count = len(matched_alerts) or len(alert_cards)
+        chain_steps = [
+            {
+                "stage": "Network & Packets",
+                "tab": "tshark",
+                "status": "ok" if tshark_res.get("packet_count", 0) > 0 or matched_logs else "pending",
+                "count": int(tshark_res.get("packet_count", 0)),
+                "detail": f"{tshark_res.get('packet_count', 0)} frames · {len(matched_logs)} log rows",
+            },
+            {
+                "stage": "Triggered Alerts",
+                "tab": "events",
+                "status": "ok" if eff_alert_count > 0 else "pending",
+                "count": eff_alert_count,
+                "detail": (
+                    f"{eff_alert_count} persisted alert(s) from vault"
+                    if not matched_alerts and alert_cards
+                    else f"{len(matched_alerts)} alert(s) across {len(facets['ip.src'])} source(s)"
+                ),
+            },
+            {
+                "stage": "Risk Assessment",
+                "tab": "rule",
+                "status": "ok",
+                "count": 1,
+                "detail": f"Score {(inc_for_chain or {}).get('risk_score', risk_exp.get('score', 0)):.1f}/100 ({(inc_for_chain or {}).get('highest_severity', risk_exp.get('level', 'LOW'))})",
+            },
+            {
+                "stage": "Incident & Rule",
+                "tab": "rule",
+                "status": "ok" if inc_for_chain else "pending",
+                "count": 1 if inc_for_chain else len(matched_incs),
+                "detail": f"{inc_for_chain['incident_id']} [{inc_for_chain.get('lifecycle_status', inc_for_chain['status'])}]" if inc_for_chain else f"{len(matched_incs)} incident(s)",
+            },
+            {
+                "stage": "Forensic Evidence",
+                "tab": "evidence",
+                "status": "ok" if evidence else "pending",
+                "count": len(evidence),
+                "detail": f"{len(evidence)} SHA-256 record(s)",
+            },
+        ]
+
+        return {
+            "pivot": {
+                "incident_id": focused_inc["incident_id"] if focused_inc else incident_id,
+                "alert_id": alert_id,
+                "session_id": eff_session,
+                "src_ip": src_ip,
+                "rule_id": rule_id or (focused_inc["rule_id"] if focused_inc else None),
+                "query": raw_q,
+                "start_ts": win_min,
+                "end_ts": win_max,
+            },
+            "timeline_buckets": buckets,
+            "facets": facets,
+            "incidents": matched_incs,
+            "persisted_incidents": persisted_incs,
+            "selected_incident": inc_for_chain,
+            "selected_rule": self._rule_detail_for(inc_for_chain["rule_id"]) if inc_for_chain else (self._rule_detail_for(rule_id) if rule_id else None),
+            "risk_explanation": risk_exp,
+            "alerts": alert_cards,
+            "telemetry": matched_logs[-limit:][::-1],
+            "packet_logs": tshark_res,
+            "evidence": evidence,
+            "correlation_chain": chain_steps,
+        }
+
+    def get_investigation_campaigns(self, window_s: float = 60.0) -> dict:
+        """Group correlated alerts/incidents into chronological flight-session or attacker kill-chains."""
+        from src.security.mitre_ics import get_mitre_for_rule
+
+        chain = self.get_investigation_chain(limit=150, include_packets=False)
+        all_incs = list(chain.get("incidents") or []) + list(chain.get("persisted_incidents") or [])
+        inc_by_rule = {i["rule_id"]: i for i in all_incs}
+
+        # Pull recent ALERT rows (live alerts first, falling back to verified SQLite ALERT evidence)
+        events: List[dict] = []
+        if self.alerts:
+            for a in self.alerts:
+                sd = a.supporting_data or {}
+                events.append({
+                    "alert_id": a.alert_id,
+                    "incident_id": f"INC-{a.drone_id}-{a.rule_id}",
+                    "rule_id": a.rule_id,
+                    "severity": a.severity,
+                    "timestamp": float(a.timestamp),
+                    "src_ip": str(sd.get("source_ip") or "unknown"),
+                    "flight_session_id": sd.get("flight_session_id"),
+                    "description": a.description,
+                })
+        else:
+            try:
+                with self.db.connect() as conn:
+                    rows = conn.execute(
+                        "SELECT evidence_id, payload_json, provenance_json, timestamp, flight_session_id "
+                        "FROM evidence_records WHERE artifact_type='ALERT' ORDER BY seq DESC LIMIT 250"
+                    ).fetchall()
+                for row in rows:
+                    p = json.loads(row["payload_json"] or "{}")
+                    pr = json.loads(row["provenance_json"] or "{}")
+                    sd = p.get("supporting_data") or {}
+                    rid = str(p.get("rule_id") or "")
+                    events.append({
+                        "alert_id": str(p.get("alert_id") or row["evidence_id"]),
+                        "incident_id": f"INC-{pr.get('drone_id', 'UAV-01')}-{rid}",
+                        "rule_id": rid,
+                        "severity": str(p.get("severity") or "MEDIUM"),
+                        "timestamp": float(row["timestamp"] or 0.0),
+                        "src_ip": str(sd.get("source_ip") or pr.get("src_ip") or "unknown"),
+                        "flight_session_id": row["flight_session_id"] or p.get("flight_session_id"),
+                        "description": str(p.get("description") or ""),
+                    })
+            except Exception:
+                pass
+
+        events.sort(key=lambda x: x["timestamp"])
+        buckets: Dict[str, List[dict]] = {}
+        for ev in events:
+            if ev["flight_session_id"]:
+                key = f"SESSION::{ev['flight_session_id']}"
+            else:
+                win_bucket = int(ev["timestamp"] // max(15.0, float(window_s)))
+                key = f"IDLE::{ev['src_ip']}::{win_bucket}"
+            buckets.setdefault(key, []).append(ev)
+
+        campaigns: List[dict] = []
+        for key, items in buckets.items():
+            ordered_rules: List[str] = []
+            tactics: List[str] = []
+            seen_t: set[str] = set()
+            source_ips: set[str] = set()
+            inc_ids: List[str] = []
+            seen_inc: set[str] = set()
+            highest_sev = "LOW"
+            for it in items:
+                if not ordered_rules or ordered_rules[-1] != it["rule_id"]:
+                    ordered_rules.append(it["rule_id"])
+                source_ips.add(it["src_ip"])
+                iid = it["incident_id"]
+                if iid not in seen_inc:
+                    seen_inc.add(iid)
+                    inc_ids.append(iid)
+                if SEVERITY_RANK.get(it["severity"], 0) > SEVERITY_RANK.get(highest_sev, 0):
+                    highest_sev = it["severity"]
+                mi = get_mitre_for_rule(it["rule_id"])
+                t_label = f"{mi['technique_id']} ({mi['tactic']})" if mi.get("mapped") and mi.get("technique_id") else it["rule_id"]
+                if t_label not in seen_t:
+                    seen_t.add(t_label)
+                    tactics.append(t_label)
+
+            # Deduplicate long streaks (e.g. R004->R004) cleanly; keep distinct sequence order
+            unique_seq = []
+            for r in ordered_rules:
+                if r not in unique_seq:
+                    unique_seq.append(r)
+            is_session = key.startswith("SESSION::")
+            sid = key.split("::", 1)[1] if is_session else None
+            max_risk = max((float(inc_by_rule.get(r, {}).get("risk_score") or 0.0) for r in unique_seq), default=0.0)
+            campaigns.append({
+                "campaign_id": f"CMP-{sid}" if sid else f"CMP-IDLE-{items[0]['src_ip']}-{int(items[0]['timestamp'])}",
+                "scope": "FLIGHT_SESSION" if is_session else "IDLE_WINDOW",
+                "flight_session_id": sid,
+                "source_ips": sorted(source_ips),
+                "rule_sequence": ordered_rules[:16],
+                "unique_rules": unique_seq,
+                "tactics": tactics,
+                "incident_ids": inc_ids,
+                "alert_count": len(items),
+                "highest_severity": highest_sev,
+                "peak_risk_score": round(max_risk, 1),
+                "first_seen": items[0]["timestamp"],
+                "last_seen": items[-1]["timestamp"],
+                "duration_s": round(max(0.0, items[-1]["timestamp"] - items[0]["timestamp"]), 1),
+                "is_multi_stage": len(unique_seq) >= 2,
+                "latest_description": items[-1]["description"],
+            })
+
+        campaigns.sort(key=lambda c: (c["is_multi_stage"], c["last_seen"]), reverse=True)
+        return {"campaigns": campaigns[:30], "total": len(campaigns)}
 
     def query_tshark_logs(
         self,
@@ -1707,6 +2445,7 @@ class IDSService:
 
         expected_rule = catalog_entry["rule_id"]
         before_alerts = len([a for a in self.alerts if a.rule_id == expected_rule])
+        before_total = len(self.alerts)
         # Allow immediate repeat 1-by-1 execution without burst-cooldown suppression
         self.engine.alert_suppression.pop(expected_rule, None)
         container = catalog_entry["container"]
@@ -1733,9 +2472,12 @@ class IDSService:
                 master.close()
             except Exception:
                 pass
+            # Read fresh position and boot clock AFTER _open_fc_link to avoid false R010 clock regressions
+            lat_e7, lon_e7, alt_mm = self._current_pos_int()
+            base_boot = self._next_boot_ms(320)
             pkts = []
             for i in range(4):
-                boot_ms = self._next_boot_ms(40)
+                boot_ms = base_boot + i * 25
                 pkts.append(mav.gps_raw_int_encode(
                     time_usec=int(time.time() * 1e6), fix_type=3,
                     lat=473566100 + i * 2500, lon=854619300, alt=1500000,
@@ -1748,49 +2490,53 @@ class IDSService:
             transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.06)
 
         elif aid == "dvd-velocity-spoof":
-            # Matches DVD tampering/vfr-hud-spoofing.yaml + aggressive lateral GUIDED sprint on FC
+            # Matches DVD tampering/vfr-hud-spoofing.yaml; velocity kept in (25, 30] m/s so R002 fires cleanly without R009 (>30 m/s)
             try:
                 master, ok = self._open_fc_link(target_tcp)
                 if ok:
                     self._ensure_guided_flight(master)
                     master.mav.set_position_target_local_ned_send(
                         0, 1, 1, mavutil.mavlink.MAV_FRAME_LOCAL_NED,
-                        0b0000111111000111, 0, 0, 0, 32.0, 24.0, 0.0, 0, 0, 0, 0, 0,
+                        0b0000111111000111, 0, 0, 0, 22.0, 16.0, 0.0, 0, 0, 0, 0, 0,
                     )
                 master.close()
             except Exception:
                 pass
+            lat_e7, lon_e7, alt_mm = self._current_pos_int()
+            base_boot = self._next_boot_ms(320)
             pkts = []
-            for _ in range(3):
-                boot_ms = self._next_boot_ms(40)
+            for i in range(3):
+                boot_ms = base_boot + i * 35
                 pkts.append(mav.vfr_hud_encode(
-                    airspeed=50.5, groundspeed=50.5, heading=90, throttle=85, alt=50.0, climb=0.0,
+                    airspeed=27.2, groundspeed=27.2, heading=90, throttle=85, alt=50.0, climb=0.0,
                 ).pack(mav))
                 pkts.append(mav.global_position_int_encode(
                     time_boot_ms=boot_ms, lat=lat_e7, lon=lon_e7,
-                    alt=alt_mm, relative_alt=50000, vx=4200, vy=2800, vz=0, hdg=9000,
+                    alt=alt_mm, relative_alt=50000, vx=2200, vy=1600, vz=0, hdg=9000,
                 ).pack(mav))
             transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.08)
 
         elif aid == "dvd-climb-spoof":
-            # Command rapid vertical climb/descent on FC so Gazebo 3D drone visibly shoots upward
+            # Command rapid vertical climb in (10, 25] m/s so R003 fires cleanly without triggering R002 (total speed >25 m/s)
             try:
                 master, ok = self._open_fc_link(target_tcp)
                 if ok:
                     self._ensure_guided_flight(master)
                     master.mav.set_position_target_local_ned_send(
                         0, 1, 1, mavutil.mavlink.MAV_FRAME_LOCAL_NED,
-                        0b0000111111000111, 0, 0, 0, 0.0, 0.0, -18.0, 0, 0, 0, 0, 0,
+                        0b0000111111000111, 0, 0, 0, 0.0, 0.0, -16.0, 0, 0, 0, 0, 0,
                     )
                 master.close()
             except Exception:
                 pass
+            lat_e7, lon_e7, alt_mm = self._current_pos_int()
+            base_boot = self._next_boot_ms(320)
             pkts = []
             for i in range(3):
-                boot_ms = self._next_boot_ms(0)
+                boot_ms = base_boot + i * 40
                 pkts.append(mav.global_position_int_encode(
                     time_boot_ms=boot_ms, lat=lat_e7, lon=lon_e7,
-                    alt=alt_mm + i * 25000, relative_alt=50000 + i * 25000, vx=0, vy=0, vz=-2600, hdg=0,
+                    alt=alt_mm + i * 1600, relative_alt=50000 + i * 1600, vx=0, vy=0, vz=-1600, hdg=0,
                 ).pack(mav))
             transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.1)
 
@@ -1816,12 +2562,17 @@ class IDSService:
             transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.1)
 
         elif aid == "dvd-mavlink-flood":
-            raw_pkt = mav.attitude_encode(
-                time_boot_ms=self._next_boot_ms(10), roll=0.01, pitch=0.01, yaw=0.0,
-                rollspeed=0.0, pitchspeed=0.0, yawspeed=0.0,
-            ).pack(mav)
-            pkts = [raw_pkt] * 135
-            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.001)
+            # True burst flood (220 distinct-seq ATTITUDE frames with delay=0.0) so >100 frames
+            # arrive inside <0.1s (kernel SO_TIMESTAMP preserves true wire inter-arrival time).
+            base_boot = self._next_boot_ms(300)
+            pkts = []
+            for i in range(220):
+                mav.seq = i % 256
+                pkts.append(mav.attitude_encode(
+                    time_boot_ms=base_boot + i, roll=0.01, pitch=0.01, yaw=0.0,
+                    rollspeed=0.0, pitchspeed=0.0, yawspeed=0.0,
+                ).pack(mav))
+            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.0)
 
         elif aid == "dvd-mode-injection":
             try:
@@ -1883,29 +2634,25 @@ class IDSService:
             transport_info = self._send_mavlink_from_container(container, [pkt, pkt], target_udp_host, target_udp_port, delay_s=0.1)
 
         elif aid == "dvd-cyber-physical-spoof":
-            # Induce real SITL GPS glitch + send high-rate position/velocity & flat-IMU mismatch (>10 m/s delta)
-            try:
-                master, ok = self._open_fc_link(target_tcp)
-                if ok:
-                    master.mav.param_set_send(1, 1, b"SIM_GPS_GLITCH_X", 0.0012, mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
-                master.close()
-            except Exception:
-                pass
+            # Inject smooth GPS vs reported-velocity discrepancy (~14 m/s pos speed vs 1.5 m/s vx)
+            # keeping position_speed < 25 m/s so R009 fires cleanly without cross-triggering R001/R010.
+            lat_e7, lon_e7, alt_mm = self._current_pos_int()
+            base_boot = self._next_boot_ms(320)
             pkts = []
-            for i in range(4):
-                boot_ms = self._next_boot_ms(40)
+            for i in range(6):
+                boot_ms = base_boot + i * 80
                 pkts.append(mav.attitude_encode(
                     time_boot_ms=boot_ms, roll=0.0, pitch=0.0, yaw=0.0,
                     rollspeed=0.0, pitchspeed=0.0, yawspeed=0.0,
                 ).pack(mav))
                 pkts.append(mav.global_position_int_encode(
                     time_boot_ms=boot_ms,
-                    lat=lat_e7 + i * 2200,
+                    lat=lat_e7 + i * 220,
                     lon=lon_e7,
                     alt=alt_mm, relative_alt=50000,
                     vx=150, vy=0, vz=0, hdg=0,
                 ).pack(mav))
-            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.05)
+            transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.18)
 
         elif aid == "dvd-clock-replay":
             pkts = [
@@ -1941,37 +2688,42 @@ class IDSService:
             transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.1)
 
         elif aid == "dvd-dos-gap":
-            # Prime baseline telemetry if stream was idle, freeze mavlink-routerd >1.5s, inject post-gap telemetry, resume
-            if self.engine.level1.last_telemetry_time <= 0:
-                seed_pkt = mav.global_position_int_encode(
-                    time_boot_ms=self._next_boot_ms(40), lat=lat_e7, lon=lon_e7,
-                    alt=alt_mm, relative_alt=50000, vx=0, vy=0, vz=0, hdg=0,
-                ).pack(mav)
-                self._send_mavlink_from_container(container, [seed_pkt], target_udp_host, target_udp_port, delay_s=0.05)
-                time.sleep(0.1)
+            # Pause mavlink-routerd for 2.2s (>1.0s threshold) and let the real post-resume
+            # telemetry packet trigger R012 naturally with genuine 10.13.0.3 IP and time_boot_ms
+            # (no synthetic boot-clock injection that could falsely trigger R010 or R001).
             stopped = False
             try:
-                subprocess.run(
-                    ["docker", "exec", "companion-computer", "sh", "-c", "pkill -STOP mavlink-routerd || true"],
+                chk = subprocess.run(
+                    ["docker", "exec", "companion-computer", "sh", "-c", "pkill -STOP mavlink-routerd"],
                     capture_output=True, timeout=5,
                 )
-                stopped = True
-                time.sleep(1.6)
-                pkt = mav.global_position_int_encode(
-                    time_boot_ms=self._next_boot_ms(1600), lat=lat_e7, lon=lon_e7,
-                    alt=alt_mm, relative_alt=50000, vx=0, vy=0, vz=0, hdg=0,
-                ).pack(mav)
-                self._send_mavlink_from_container(container, [pkt], target_udp_host, target_udp_port, delay_s=0.05)
-                time.sleep(0.2)
-                transport_info = {"transport": "docker-exec-sigstop", "origin_container": "companion-computer", "target": "mavlink-routerd"}
+                if chk.returncode == 0:
+                    stopped = True
+                    time.sleep(2.2)
+                    transport_info = {"transport": "docker-exec-sigstop", "origin_container": "companion-computer", "target": "mavlink-routerd"}
             except Exception:
-                transport_info = {"transport": "sigstop-fallback", "origin_container": "companion-computer", "target": "mavlink-routerd"}
+                stopped = False
             finally:
                 if stopped:
                     subprocess.run(
                         ["docker", "exec", "companion-computer", "sh", "-c", "pkill -CONT mavlink-routerd || true"],
                         capture_output=True, timeout=5,
                     )
+            if not stopped:
+                # Fallback only when companion-computer/mavlink-routerd is unavailable (e.g. unit tests)
+                if self.engine.level1.last_telemetry_time <= 0:
+                    seed_pkt = mav.global_position_int_encode(
+                        time_boot_ms=self._next_boot_ms(40), lat=lat_e7, lon=lon_e7,
+                        alt=alt_mm, relative_alt=50000, vx=0, vy=0, vz=0, hdg=0,
+                    ).pack(mav)
+                    self._send_mavlink_from_container(container, [seed_pkt], target_udp_host, target_udp_port, delay_s=0.05)
+                time.sleep(2.2)
+                pkt = mav.global_position_int_encode(
+                    time_boot_ms=self._next_boot_ms(2200), lat=lat_e7, lon=lon_e7,
+                    alt=alt_mm, relative_alt=50000, vx=0, vy=0, vz=0, hdg=0,
+                ).pack(mav)
+                self._send_mavlink_from_container(container, [pkt], target_udp_host, target_udp_port, delay_s=0.05)
+                transport_info = {"transport": "sigstop-fallback", "origin_container": "companion-computer", "target": "mavlink-routerd"}
 
         elif aid == "dvd-mission-hijack":
             wp0_lat_e7 = lat_e7 + 55000
@@ -2010,11 +2762,12 @@ class IDSService:
                 master.close()
             except Exception:
                 pass
+            lat_e7, lon_e7, alt_mm = self._current_pos_int()
             pkts = [
                 mav.mission_item_int_encode(1, 1, 0, 3, 16, 0, 1, 0, 0, 0, 0, wp0_lat_e7, wp0_lon_e7, 100.0).pack(mav),
                 mav.mission_item_int_encode(1, 1, 1, 3, 16, 0, 1, 0, 0, 0, 0, wp1_lat_e7, wp1_lon_e7, 100.0).pack(mav),
                 mav.global_position_int_encode(
-                    time_boot_ms=self._next_boot_ms(40), lat=lat_e7, lon=lon_e7,
+                    time_boot_ms=self._next_boot_ms(320), lat=lat_e7, lon=lon_e7,
                     alt=alt_mm, relative_alt=50000, vx=0, vy=0, vz=0, hdg=0,
                 ).pack(mav),
             ]
@@ -2042,8 +2795,9 @@ class IDSService:
             ]
             transport_info = self._send_mavlink_from_container(container, pkts, target_udp_host, target_udp_port, delay_s=0.1)
 
-        # Wait briefly for listener/tshark ingestion thread to finish processing injected packets
-        deadline = time.time() + 4.0
+        # Wait for passive tshark/listener ingestion thread to finish evaluating injected packets
+        # (early-breaks immediately when the expected alert arrives, up to 10s for sidecar flush).
+        deadline = time.time() + 10.0
         matching = []
         while time.time() < deadline:
             matching = [a for a in self.alerts if a.rule_id == expected_rule]
@@ -2052,6 +2806,9 @@ class IDSService:
             time.sleep(0.08)
 
         new_alerts = matching[before_alerts:]
+        other_rules = sorted({
+            a.rule_id for a in self.alerts[before_total:] if a.rule_id != expected_rule
+        })
         detected_ips = sorted({(a.supporting_data or {}).get("source_ip", "127.0.0.1") for a in new_alerts})
         return {
             "status": "executed",
@@ -2061,6 +2818,7 @@ class IDSService:
             "origin": catalog_entry["origin"],
             "detected": len(new_alerts) > 0,
             "alerts_triggered": len(new_alerts),
+            "other_rules_triggered": other_rules,
             "detected_source_ips": detected_ips,
             **transport_info,
         }
@@ -2106,24 +2864,6 @@ class IDSService:
     def get_mavproxy_telemetry(self, limit: int = 300) -> dict:
         """Return live multi-channel MAVProxy telemetry time-series arrays."""
         return self.mavproxy_tap.get_telemetry_series(limit=limit) if self.mavproxy_tap else self.get_mavproxy_tap().get_telemetry_series(limit=limit)
-
-    def get_gcs_state(self) -> dict:
-        """Return Aswasth Mission Planning & Fly state enriched with live telemetry."""
-        return self.gcs.get_state(telemetry=self.get_telemetry())
-
-    def sync_gcs_mission_to_ids(self, waypoints: List[dict]) -> None:
-        """Update canonical L3 planned waypoints so R013 guards the newly uploaded mission."""
-        pts = [
-            (float(wp["lat"]), float(wp["lon"]), float(wp.get("alt_agl_m", 30.0)))
-            for wp in waypoints
-            if "lat" in wp and "lon" in wp
-        ]
-        if pts:
-            l3 = self.engine.level3
-            l3.in_deviation_episode = False
-            l3.episode_consistent_since = 0.0
-            l3._mission_by_seq = {i: pt for i, pt in enumerate(pts)}
-            l3.planned_waypoints = list(pts)
 
     def get_active_threats(self) -> dict:
         """Return active threat information from alerts."""

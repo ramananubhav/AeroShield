@@ -104,10 +104,16 @@ export const AttackSurfacePanel: React.FC = () => {
             <line x1="570" y1="112" x2="570" y2="162" stroke="#f43f5e" strokeWidth="2" />
             <text x="580" y="141" fill="#fda4af" fontSize="9" fontFamily="monospace">UDP 14550/55</text>
 
-            {/* Passive tap path to AeroShield */}
-            <line x1="330" y1="112" x2="330" y2="162" stroke="#10b981" strokeWidth="2" strokeDasharray="4 4" />
-            <line x1="505" y1="196" x2="405" y2="196" stroke="#10b981" strokeWidth="1.6" strokeDasharray="4 4" />
-            <text x="260" y="141" fill="#6ee7b7" fontSize="9" fontFamily="monospace">AF_PACKET passive tap</text>
+            {/* Shared Docker bridge bus tapped passively by AeroShield */}
+            <line x1="85" y1="138" x2="582" y2="138" stroke="#10b981" strokeWidth="1.6" strokeDasharray="6 4" opacity="0.7" />
+            <line x1="85" y1="112" x2="85" y2="138" stroke="#10b981" strokeWidth="1.2" strokeDasharray="3 3" opacity="0.55" />
+            <line x1="330" y1="112" x2="330" y2="138" stroke="#10b981" strokeWidth="1.2" strokeDasharray="3 3" opacity="0.55" />
+            <line x1="528" y1="112" x2="528" y2="138" stroke="#10b981" strokeWidth="1.2" strokeDasharray="3 3" opacity="0.55" />
+            <line x1="325" y1="138" x2="325" y2="162" stroke="#10b981" strokeWidth="2.2" strokeDasharray="4 3" />
+            <text x="195" y="132" textAnchor="middle" fill="#6ee7b7" fontSize="8.5" fontFamily="monospace">
+              {data?.topology.network?.bridge_interface || "br-simulator"} (shared bridge)
+            </text>
+            <text x="412" y="153" textAnchor="middle" fill="#6ee7b7" fontSize="8.5" fontFamily="monospace">AF_PACKET passive tap</text>
 
             {/* Node: Simulator */}
             <rect x="20" y="38" width="130" height="74" rx="10" fill="#0d1526" stroke={portOnline(8000) ? "#38bdf8" : "#475569"} strokeWidth="1.8" />

@@ -21,6 +21,7 @@ import subprocess
 import threading
 import time
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
@@ -36,8 +37,8 @@ _PCAP_GLOBAL_HDR = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
 # events when arriving at normal telemetry cadence; sampled before piping to Lua tshark
 # so tshark maintains zero-backlog (<100ms) real-time latency, while any flood burst
 # (>80 Hz per ID) still passes straight through untouched.
-_DIAG_1HZ_MSGIDS = frozenset({2, 49, 66, 116, 125, 129, 132, 136, 137, 152, 163, 164, 165, 168, 173, 178, 182, 226, 230, 245})
-_PLOT_4HZ_MSGIDS = frozenset({27, 32, 36, 62, 65, 193, 241})
+_DIAG_SLOW_MSGIDS = frozenset({2, 49, 66, 111, 116, 125, 129, 132, 136, 137, 152, 163, 164, 165, 168, 173, 178, 182, 226, 230, 245})
+_PLOT_1HZ_MSGIDS = frozenset({27, 29, 32, 36, 62, 65, 193, 241})
 
 MAV_CAPTURE_PORTS = frozenset({
     5760, 5761, 5762, 5763,
@@ -114,15 +115,47 @@ _COPTER_MODES: Dict[int, str] = {
 # Keeps all MAVLink TCP/UDP port traffic plus any packet whose payload starts with
 # MAVLink v1 (0xFE) or v2 (0xFD) magic bytes, filtering out high-rate HTTP/VNC traffic.
 _SIDECAR_SNIFFER_SCRIPT = r"""
-import signal, socket, struct, sys, time
+import ctypes, signal, socket, struct, sys, time
 iface = sys.argv[1]
-ports = {5760,5761,5762,5763,14540,14550,14551,14552,14555,14560,14580,18570}
+PORTS = (5760, 5761, 5762, 5763, 14540, 14550, 14551, 14552, 14555, 14560, 14580, 18570)
 running = True
 def stop_handler(*_):
     global running
     running = False
 signal.signal(signal.SIGTERM, stop_handler)
 signal.signal(signal.SIGINT, stop_handler)
+
+# Classic in-kernel BPF accepting only IPv4 TCP/UDP packets touching MAVLink ports.
+# Drops high-rate Gazebo FDM (9002/9003), HTTP (8000/8080), and DDS traffic in-kernel
+# so userspace capture stays real-time with zero stale SO_RCVBUF backlog.
+def _attach_mavlink_bpf(sock):
+    insns = [
+        (0x28, 0, 0, 12),      # ldh [12] (ethertype)
+        (0x15, 0, 0, 0x0800),  # jeq #IPv4
+        (0x30, 0, 0, 23),      # ldb [23] (ip.proto)
+        (0x15, 1, 0, 6),       # jeq #TCP -> ldxb
+        (0x15, 0, 0, 17),      # jeq #UDP -> ldxb
+        (0xB1, 0, 0, 14),      # ldxb 4*([14]&0xf)
+        (0x48, 0, 0, 14),      # ldh [x+14] (sport)
+    ]
+    n = len(PORTS)
+    drop = 8 + 2 * n
+    accept = drop + 1
+    insns[1] = (0x15, 0, drop - 2, 0x0800)
+    insns[4] = (0x15, 0, drop - 5, 17)
+    for i, p in enumerate(PORTS):
+        insns.append((0x15, accept - (7 + i) - 1, 0, p))
+    insns.append((0x48, 0, 0, 16))  # ldh [x+16] (dport)
+    for i, p in enumerate(PORTS):
+        insns.append((0x15, accept - (8 + n + i) - 1, 0, p))
+    insns.append((0x06, 0, 0, 0))      # ret 0 (drop)
+    insns.append((0x06, 0, 0, 65535))  # ret 65535 (accept)
+    raw = b"".join(struct.pack("<HBBI", c, jt, jf, k) for c, jt, jf, k in insns)
+    buf = ctypes.create_string_buffer(raw)
+    fprog = struct.pack("HP", len(insns), ctypes.addressof(buf))
+    sock.setsockopt(socket.SOL_SOCKET, 26, fprog)
+    return buf  # keep buffer referenced
+
 sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
 try:
     ifidx = socket.if_nametoindex(iface)
@@ -130,14 +163,67 @@ try:
 except OSError:
     pass
 sock.bind((iface, 0))
+_bpf_ref = None
+try:
+    _bpf_ref = _attach_mavlink_bpf(sock)
+except OSError:
+    pass
+try:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 512 * 1024)
+except OSError:
+    pass
+# Enable kernel packet arrival timestamps (SO_TIMESTAMP=29) so DoS floods keep
+# their true wire inter-arrival timing even while userspace tshark dissects.
+_use_so_ts = False
+try:
+    sock.setsockopt(socket.SOL_SOCKET, 29, 1)
+    _use_so_ts = True
+except OSError:
+    pass
+# Drain any pre-filter packets queued between socket() and SO_ATTACH_FILTER.
+sock.setblocking(False)
+while True:
+    try:
+        sock.recvfrom(65535)
+    except BlockingIOError:
+        break
+    except OSError:
+        break
 sock.settimeout(0.5)
+dedup = {}
 out = sys.stdout.buffer
 out.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
 out.flush()
+_pending = bytearray()
+_last_flush = time.monotonic()
 while running:
     try:
-        pkt, _ = sock.recvfrom(65535)
+        if _use_so_ts:
+            pkt, anc, _flags, _addr = sock.recvmsg(65535, 256)
+            sec = usec = None
+            for lvl, typ, data in anc:
+                if lvl == socket.SOL_SOCKET and typ == 29 and len(data) >= 16:
+                    sec, usec = struct.unpack_from("qq", data, 0)
+                    break
+            if sec is None:
+                t = time.time()
+                sec = int(t)
+                usec = int((t - sec) * 1_000_000)
+            t = sec + usec * 1e-6
+        else:
+            pkt, _ = sock.recvfrom(65535)
+            t = time.time()
+            sec = int(t)
+            usec = int((t - sec) * 1_000_000)
     except socket.timeout:
+        if _pending:
+            try:
+                out.write(_pending)
+                out.flush()
+            except BrokenPipeError:
+                break
+            _pending.clear()
+            _last_flush = time.monotonic()
         continue
     except OSError:
         break
@@ -151,24 +237,45 @@ while running:
     if l4 + 8 > n:
         continue
     sp, dp = struct.unpack_from("!HH", pkt, l4)
-    keep = (sp in ports) or (dp in ports)
-    if not keep:
-        if proto == 17 and l4 + 8 < n:
-            keep = pkt[l4 + 8] in (0xFD, 0xFE)
-        elif proto == 6 and l4 + 20 <= n:
-            doff = ((pkt[l4 + 12] >> 4) & 0x0F) * 4
-            if l4 + doff < n:
-                keep = pkt[l4 + doff] in (0xFD, 0xFE)
+    keep = (sp in PORTS) or (dp in PORTS)
+    pay = l4 + 8 if proto == 17 else (l4 + (((pkt[l4 + 12] >> 4) & 0x0F) * 4) if l4 + 20 <= n else n)
     if not keep:
         continue
-    t = time.time()
-    sec = int(t)
-    usec = int((t - sec) * 1_000_000)
+    # Drop cross-destination mavlink-routerd UDP multicast replicas inside sidecar (keeps floods to same dst intact).
+    if proto == 17 and pay + 10 <= n:
+        m = pkt[pay]
+        if m == 0xFD:
+            key = (pkt[26:30], pkt[pay+4], pkt[pay+5], pkt[pay+6], pkt[pay+7:pay+10])
+        elif m == 0xFE:
+            key = (pkt[26:30], pkt[pay+2], pkt[pay+3], pkt[pay+4], pkt[pay+5:pay+6])
+        else:
+            key = None
+        if key is not None:
+            if len(dedup) > 2048:
+                cut = t - 0.5
+                dedup = {k: v for k, v in dedup.items() if v[0] >= cut}
+            dst = (pkt[30:34], dp)
+            prev = dedup.get(key)
+            if prev is not None and (t - prev[0]) < 0.15 and prev[1] != dst:
+                continue
+            dedup[key] = (t, dst)
+    _pending.extend(struct.pack("<IIII", sec, usec, n, n))
+    _pending.extend(pkt)
+    now_m = time.monotonic()
+    if len(_pending) >= 4096 or (now_m - _last_flush) >= 0.015:
+        try:
+            out.write(_pending)
+            out.flush()
+        except BrokenPipeError:
+            break
+        _pending.clear()
+        _last_flush = now_m
+if _pending:
     try:
-        out.write(struct.pack("<IIII", sec, usec, n, n) + pkt)
+        out.write(_pending)
         out.flush()
     except BrokenPipeError:
-        break
+        pass
 """
 
 
@@ -304,6 +411,29 @@ def extract_mavlink_frames_from_eth(eth_pkt: bytes) -> List[Tuple[str, int, str,
     return frames
 
 
+def _parse_epoch_ts(raw_val: Any) -> float:
+    """Parse tshark ``frame_frame_time_epoch`` (Wireshark 3.x float or 4.x ISO-8601 ns string)."""
+    if raw_val is None or raw_val == "":
+        return time.time()
+    try:
+        return float(raw_val)
+    except (TypeError, ValueError):
+        pass
+    s = str(raw_val).strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    if "." in s:
+        head, tail = s.split(".", 1)
+        frac, sep, tz = tail.partition("+")
+        if not sep:
+            frac, sep, tz = tail.partition("-")
+        s = f"{head}.{frac[:6]}{sep}{tz}"
+    try:
+        return datetime.fromisoformat(s).timestamp()
+    except ValueError:
+        return time.time()
+
+
 def parse_tshark_ek_line(
     line: str,
     drone_id: str = "UAV-01",
@@ -334,10 +464,7 @@ def parse_tshark_ek_line(
     udp_layer = layers.get("udp") or {}
     tcp_layer = layers.get("tcp") or {}
 
-    try:
-        epoch_ts = float(_unwrap_val(frame_layer.get("frame_frame_time_epoch")) or time.time())
-    except (TypeError, ValueError):
-        epoch_ts = time.time()
+    epoch_ts = _parse_epoch_ts(_unwrap_val(frame_layer.get("frame_frame_time_epoch")))
     try:
         frame_len = int(float(_unwrap_val(frame_layer.get("frame_frame_len")) or 0))
     except (TypeError, ValueError):
@@ -412,6 +539,14 @@ def parse_tshark_ek_line(
             "_via": "tshark",
         }
 
+        # Standard GCS (sysid=255) uplink command/parameter/mission traffic is scoped
+        # UPSTREAM so QGC/MAVProxy/AeroShield don't trigger false R004 (unknown sysid=255),
+        # while rogue sysids (e.g. 99) remain UNKNOWN and R006/R008/R013/R014 still fire.
+        direction = (
+            "UPSTREAM"
+            if sysid == 255 and msgid in (11, 20, 21, 23, 39, 44, 45, 66, 73, 75, 76, 84, 86)
+            else "UNKNOWN"
+        )
         event: Optional[UAVEvent] = UAVEvent(
             timestamp=epoch_ts,
             source="TShark-MAVLink",
@@ -419,6 +554,7 @@ def parse_tshark_ek_line(
             system_id=sysid,
             component_id=compid,
             message_type=msg_type,
+            direction=direction,
             raw_payload=dict(base_payload),
         )
         tap_msg: Optional[Tuple[str, dict]] = None
@@ -1005,44 +1141,61 @@ class TSharkLiveStream:
             buf.extend(chunk)
         return bytes(buf)
 
-    def _pre_filter_and_cache(self, eth_pkt: bytes) -> bool:
-        """Cache raw MAVLink wire bytes and drop redundant UDP multicast replicas before tshark.
-
-        Returns True if the packet should be forwarded to ``tshark``, False if dropped
-        as a cross-destination ``mavlink-routerd`` UDP multicast duplicate.
-        """
+    def _pre_filter_and_cache(self, eth_pkt: bytes, pkt_ts: Optional[float] = None) -> bool:
+        """Cache raw MAVLink wire bytes and drop redundant multicast replicas / high-rate diag frames before tshark."""
         extracted = extract_mavlink_frames_from_eth(eth_pkt)
         if not extracted:
             return True
 
-        is_udp = len(eth_pkt) > 23 and eth_pkt[23] == 17
-        now = time.time()
-        if is_udp and len(extracted) == 1:
-            src_ip, _sp, dst_ip, dport, sysid, compid, seq, msgid, _raw = extracted[0]
-            key = (src_ip, sysid, compid, msgid, seq)
-            dst = (dst_ip, dport)
-            if not hasattr(self, "_pre_dedup_seen"):
-                self._pre_dedup_seen = {}
-            if not hasattr(self, "_diag_sample_last"):
-                self._diag_sample_last = {}
-            with self._lock:
-                if len(self._pre_dedup_seen) > 4096:
-                    cutoff = now - 1.0
-                    self._pre_dedup_seen = {k: v for k, v in self._pre_dedup_seen.items() if v[0] >= cutoff}
-                prev = self._pre_dedup_seen.get(key)
-                if prev is not None and (now - prev[0]) < 0.15 and prev[1] != dst:
-                    self.frames_deduped += 1
+        proto = eth_pkt[23] if len(eth_pkt) > 23 else 0
+        is_udp = proto == 17
+        is_tcp = proto == 6
+        now = float(pkt_ts) if pkt_ts is not None else time.time()
+        if (is_udp or is_tcp) and len(extracted) == 1:
+            src_ip, sport, dst_ip, dport, sysid, compid, seq, msgid, _raw = extracted[0]
+            # Suppress redundant TCP:5760 telemetry mirror emitted when AeroShield/scripts open SITL TCP link;
+            # command/param/mission/mode/heartbeat/statustext frames remain 100% visible.
+            if is_tcp and src_ip == "10.13.0.3" and sport == 5760 and sysid == 1:
+                if msgid in _DIAG_SLOW_MSGIDS or msgid in _PLOT_1HZ_MSGIDS or msgid in (1, 24, 30, 33, 74):
                     return False
-                self._pre_dedup_seen[key] = (now, dst)
 
-                sample_interval = 1.0 if msgid in _DIAG_1HZ_MSGIDS else (0.25 if msgid in _PLOT_4HZ_MSGIDS else 0.0)
-                if sample_interval > 0.0 and sysid == 1:
-                    skey = (src_ip, msgid)
-                    prev_s = self._diag_sample_last.get(skey, 0.0)
-                    dt_s = now - prev_s
-                    if 0.012 <= dt_s < sample_interval:
+            if is_udp:
+                key = (src_ip, sysid, compid, msgid, seq)
+                dst = (dst_ip, dport)
+                if not hasattr(self, "_pre_dedup_seen"):
+                    self._pre_dedup_seen = {}
+                if not hasattr(self, "_diag_sample_last"):
+                    self._diag_sample_last = {}
+                with self._lock:
+                    if len(self._pre_dedup_seen) > 4096:
+                        cutoff = now - 1.0
+                        self._pre_dedup_seen = {k: v for k, v in self._pre_dedup_seen.items() if v[0] >= cutoff}
+                    prev = self._pre_dedup_seen.get(key)
+                    if prev is not None and (now - prev[0]) < 0.15 and prev[1] != dst:
+                        self.frames_deduped += 1
                         return False
-                    self._diag_sample_last[skey] = now
+                    self._pre_dedup_seen[key] = (now, dst)
+
+                    bypass_flood = True
+                    if msgid in _DIAG_SLOW_MSGIDS:
+                        sample_interval = 5.0
+                        bypass_flood = False
+                    elif msgid in _PLOT_1HZ_MSGIDS:
+                        sample_interval = 1.0
+                        bypass_flood = False
+                    elif msgid == 1 and src_ip == "10.13.0.3":
+                        sample_interval = 0.5
+                    elif msgid in (24, 30, 33, 74) and src_ip == "10.13.0.3":
+                        sample_interval = 0.35
+                    else:
+                        sample_interval = 0.0
+                    if sample_interval > 0.0 and sysid == 1:
+                        skey = (src_ip, msgid)
+                        prev_s = self._diag_sample_last.get(skey, 0.0)
+                        dt_s = now - prev_s
+                        if (0.0 <= dt_s < sample_interval) and (not bypass_flood or dt_s >= 0.012):
+                            return False
+                        self._diag_sample_last[skey] = now
 
         with self._lock:
             if len(self._wire_cache) > 4096:
@@ -1053,24 +1206,40 @@ class TSharkLiveStream:
 
     def _bridge_pcap_feeder_loop(self) -> None:
         assert self._sidecar_proc is not None and self._sidecar_proc.stdout is not None
-        in_stream = self._sidecar_proc.stdout
+        fd = self._sidecar_proc.stdout.fileno()
+        buf = bytearray()
         while not self._stop_event.is_set():
-            rec_hdr = self._read_exact(in_stream, 16)
-            if rec_hdr is None:
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
                 break
-            _sec, _usec, incl_len, _orig_len = struct.unpack("<IIII", rec_hdr)
-            if incl_len <= 0 or incl_len > 65535:
+            if not chunk:
                 break
-            pkt = self._read_exact(in_stream, incl_len)
-            if pkt is None:
-                break
-            self.packets_captured += 1
-            self.last_packet_time = time.time()
-            if not self._pre_filter_and_cache(pkt):
-                continue
-            if self._tshark_proc and self._tshark_proc.stdin:
+            buf.extend(chunk)
+            pos = 0
+            blen = len(buf)
+            batch = bytearray()
+            while blen - pos >= 16:
+                sec, usec, incl_len, _orig_len = struct.unpack_from("<IIII", buf, pos)
+                if incl_len <= 0 or incl_len > 65535:
+                    pos = blen
+                    break
+                end = pos + 16 + incl_len
+                if end > blen:
+                    break
+                rec_hdr = bytes(buf[pos : pos + 16])
+                pkt = bytes(buf[pos + 16 : end])
+                pos = end
+                self.packets_captured += 1
+                self.last_packet_time = time.time()
+                if self._pre_filter_and_cache(pkt, pkt_ts=sec + usec * 1e-6):
+                    batch.extend(rec_hdr)
+                    batch.extend(pkt)
+            if pos > 0:
+                del buf[:pos]
+            if batch and self._tshark_proc and self._tshark_proc.stdin:
                 try:
-                    self._tshark_proc.stdin.write(rec_hdr + pkt)
+                    self._tshark_proc.stdin.write(batch)
                     self._tshark_proc.stdin.flush()
                 except (BrokenPipeError, OSError):
                     break
@@ -1100,7 +1269,7 @@ class TSharkLiveStream:
                 rec_hdr = struct.pack("<IIII", sec, usec, len(eth_pkt), len(eth_pkt))
                 self.packets_captured += 1
                 self.last_packet_time = now
-                if not self._pre_filter_and_cache(eth_pkt):
+                if not self._pre_filter_and_cache(eth_pkt, pkt_ts=now):
                     continue
                 if self._tshark_proc and self._tshark_proc.stdin:
                     try:

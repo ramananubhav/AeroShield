@@ -30,6 +30,7 @@ class CommunicationDetector:
         self.last_timestamp = 0.0
         self.last_event_time = 0.0
         self.last_source_timestamp = None  # R010 source-clock track (time_boot_ms)
+        self._observed_silence_gap = 0.0  # R012 blackout latched when non-telemetry wakes link first
 
     def reset(self):
         """Reset communication detector state."""
@@ -41,6 +42,7 @@ class CommunicationDetector:
         self.last_timestamp = 0.0
         self.last_event_time = 0.0
         self.last_source_timestamp = None
+        self._observed_silence_gap = 0.0
 
     def check(self, event: UAVEvent, state: UAVState) -> List[DetectionResult]:
         """Run all communication checks."""
@@ -142,14 +144,23 @@ class CommunicationDetector:
                     ))
                 self.last_source_timestamp = source_ts
 
-        # R012: Telemetry gap (only when the link is silent, not interrupted by other traffic)
-        # HEARTBEAT is a control/keep-alive message, not telemetry. Including it causes
-        # false positives when SITL sends only heartbeats at ~1Hz (normal jitter > 1s).
+        # R012: Telemetry gap (only when the link went silent, not interrupted by normal heartbeats).
+        # HEARTBEAT is a control/keep-alive message, not telemetry. After a real blackout,
+        # ArduPilot/mavlink-routerd often emits ATTITUDE ~50ms before GLOBAL_POSITION_INT;
+        # latch that silence gap on the waking non-heartbeat event so R012 still fires accurately.
+        since_any = (event.timestamp - self.last_event_time) if self.last_event_time > 0 else 0.0
+        if (
+            event.event_type not in ("GPS_POSITION", "BATTERY", "HEARTBEAT")
+            and self.last_telemetry_time > 0
+            and since_any > self.telemetry_gap_threshold
+        ):
+            self._observed_silence_gap = max(self._observed_silence_gap, since_any)
+
         if event.event_type in ["GPS_POSITION", "BATTERY"]:
             if self.last_telemetry_time > 0:
                 gap = event.timestamp - self.last_telemetry_time
-                since_any = event.timestamp - self.last_event_time if self.last_event_time > 0 else 0.0
-                if gap > self.telemetry_gap_threshold and since_any > self.telemetry_gap_threshold:
+                effective_silence = max(since_any, self._observed_silence_gap)
+                if gap > self.telemetry_gap_threshold and effective_silence > self.telemetry_gap_threshold:
                     results.append(DetectionResult(
                         rule_id="R012",
                         detector="communication",
@@ -160,6 +171,7 @@ class CommunicationDetector:
                         evidence={"gap": gap},
                     ))
             self.last_telemetry_time = event.timestamp
+            self._observed_silence_gap = 0.0
 
         # Track last event of any type (link activity)
         if event.timestamp > self.last_event_time:

@@ -1,3 +1,4 @@
+import { formatIstTime } from "../utils/time";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -13,13 +14,14 @@ import {
   Table2,
   Terminal,
 } from "lucide-react";
-import type { MAVEvent, SecurityAlert, TsharkCaptureResponse, TsharkPacketRow } from "../types/soc";
+import type { InvestigationPivot, MAVEvent, SecurityAlert, TsharkCaptureResponse, TsharkPacketRow } from "../types/soc";
 
 interface Props {
   alerts: SecurityAlert[];
   events: MAVEvent[];
   query: string;
   onQueryChange: (q: string) => void;
+  onOpenInvestigation?: (pivot: InvestigationPivot) => void;
 }
 
 type StreamKind = "all" | "alerts" | "packets" | "tshark";
@@ -71,7 +73,7 @@ function matchesQuery(doc: UnifiedDoc, query: string): boolean {
   return true;
 }
 
-export const ArkimeHuntingView: React.FC<Props> = ({ alerts, events, query, onQueryChange }) => {
+export const ArkimeHuntingView: React.FC<Props> = ({ alerts, events, query, onQueryChange, onOpenInvestigation }) => {
   const [kind, setKind] = useState<StreamKind>("all");
   const [showFilters, setShowFilters] = useState<boolean>(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -229,7 +231,7 @@ export const ArkimeHuntingView: React.FC<Props> = ({ alerts, events, query, onQu
           <aside className="soc-surface space-y-4 p-5 xl:col-span-3">
             <div className="flex items-center justify-between border-b border-slate-800/80 pb-2.5">
               <span className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                <Filter size={13} className="text-sky-400" /> {kind === "tshark" ? "Arkime SPI Facets" : "Quick Filters"}
+                <Filter size={13} className="text-sky-400" /> {kind === "tshark" ? "Packet Facets" : "Quick Filters"}
               </span>
               {query && (
                 <button onClick={() => onQueryChange("")} className="text-[11px] text-sky-400 hover:underline">
@@ -348,10 +350,10 @@ export const ArkimeHuntingView: React.FC<Props> = ({ alerts, events, query, onQu
                 <div>
                   <h2 className="flex items-center gap-2 text-base font-semibold text-white">
                     <Terminal size={16} className="text-emerald-400" />
-                    Arkime → TShark MAVLink Packet &amp; Session Filter ({tsharkRes?.packet_count ?? 0} frames · {tsharkRes?.sessions?.length ?? 0} sessions)
+                    TShark MAVLink Packet &amp; Session Filter ({tsharkRes?.packet_count ?? 0} frames · {tsharkRes?.sessions?.length ?? 0} sessions)
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-400">
-                    Use Arkime syntax in the search bar above:{" "}
+                    Use packet filter syntax in the search bar above:{" "}
                     <span className="font-mono text-slate-300">ip.src == 10.13.0.4 && mavlink.msg == [SET_MODE, COMMAND_LONG]</span>
                   </p>
                 </div>
@@ -388,7 +390,7 @@ export const ArkimeHuntingView: React.FC<Props> = ({ alerts, events, query, onQu
                   <table className="w-full text-left font-mono text-xs">
                     <thead className="bg-[#0b1325] text-[11px] font-semibold text-slate-300">
                       <tr>
-                        <th className="px-3 py-2.5">Arkime Session</th>
+                        <th className="px-3 py-2.5">Session Flow</th>
                         <th className="px-3 py-2.5">Proto</th>
                         <th className="px-3 py-2.5">Packets</th>
                         <th className="px-3 py-2.5">Bytes</th>
@@ -434,7 +436,7 @@ export const ArkimeHuntingView: React.FC<Props> = ({ alerts, events, query, onQu
                           }`}
                         >
                           <td className="px-3 py-2">{p.frame}</td>
-                          <td className="px-3 py-2">{new Date(p.timestamp * 1000).toLocaleTimeString()}</td>
+                          <td className="px-3 py-2">{formatIstTime(p.timestamp)}</td>
                           <td className="px-3 py-2">{p.src_ip}:{p.src_port} → :{p.dst_port}</td>
                           <td className="px-3 py-2 font-semibold text-emerald-300">{p.msg_name} ({p.msg_id ?? "—"})</td>
                           <td className="px-3 py-2">{p.sysid}:{p.compid}</td>
@@ -443,7 +445,7 @@ export const ArkimeHuntingView: React.FC<Props> = ({ alerts, events, query, onQu
                       {(tsharkRes?.packets || []).length === 0 && (
                         <tr>
                           <td colSpan={5} className="px-4 py-12 text-center font-sans text-xs text-slate-400">
-                            No TShark frames matched Arkime query &ldquo;{query}&rdquo;.
+                            No TShark frames matched filter &ldquo;{query}&rdquo;.
                           </td>
                         </tr>
                       )}
@@ -511,7 +513,7 @@ export const ArkimeHuntingView: React.FC<Props> = ({ alerts, events, query, onQu
                               {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                             </td>
                             <td className="whitespace-nowrap px-3 py-2.5 text-slate-400">
-                              {new Date(doc.timestamp * 1000).toLocaleTimeString()}
+                              {formatIstTime(doc.timestamp)}
                             </td>
                             <td className="px-3 py-2.5">
                               <span
@@ -550,7 +552,7 @@ export const ArkimeHuntingView: React.FC<Props> = ({ alerts, events, query, onQu
                             <tr>
                               <td colSpan={7} className="bg-[#060b16] px-5 py-4">
                                 <div className="mb-3 flex items-center justify-between">
-                                  <div className="flex items-center gap-2 font-sans text-xs font-semibold text-sky-300">
+                                  <div className="flex flex-wrap items-center gap-2 font-sans text-xs font-semibold text-sky-300">
                                     <span>Packet &amp; Alert Details</span>
                                     <button
                                       onClick={(e) => {
@@ -561,6 +563,24 @@ export const ArkimeHuntingView: React.FC<Props> = ({ alerts, events, query, onQu
                                     >
                                       Filter by {doc.source_ip}
                                     </button>
+                                    {doc.kind === "ALERT" && onOpenInvestigation && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenInvestigation({
+                                            ruleId: doc.rule_or_msg,
+                                            alertId: String(doc.raw.alert_id || ""),
+                                            srcIp: doc.source_ip,
+                                            tab: "events",
+                                            originLabel: "Traffic Search",
+                                          });
+                                        }}
+                                        className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                                      >
+                                        Investigate {doc.rule_or_msg} Chain →
+                                      </button>
+                                    )}
                                   </div>
                                   <div className="flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 font-sans text-[11px]">
                                     <button

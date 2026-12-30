@@ -87,15 +87,23 @@ export interface SOCIncident {
   first_seen: number;
   last_seen: number;
   latest_alert_id: string;
+  alert_ids?: string[];
   latest_description: string;
   avg_latency_ms: number;
   source_ips: string[];
+  flight_session_id?: string | null;
+  flight_session_ids?: string[];
   latest_source_ip?: string | null;
   latest_source_port?: number | null;
   latest_source_host?: string | null;
   status: TriageStatus;
+  lifecycle_status?: string;
+  risk_score?: number;
+  evidence_count?: number;
+  mitre_ics?: { mapped: boolean; technique_id: string | null; technique_name?: string; tactic?: string } | null;
   analyst?: string | null;
   notes?: TriageNote[];
+  persisted?: boolean;
 }
 
 export interface SourceIPRecord {
@@ -345,16 +353,29 @@ export interface BenchmarkPayload {
 export interface FlightTelemetrySample {
   timestamp: number;
   flight_mode?: string | null;
-  armed: boolean;
+  armed: boolean | number;
   lat?: number | null;
   lon?: number | null;
   alt_amsl?: number | null;
   rel_alt?: number | null;
+  vx?: number | null;
+  vy?: number | null;
+  vz?: number | null;
   groundspeed?: number | null;
+  airspeed?: number | null;
   climb_rate?: number | null;
   heading?: number | null;
+  roll?: number | null;
+  pitch?: number | null;
+  yaw?: number | null;
   voltage?: number | null;
+  current?: number | null;
+  remaining?: number | null;
+  gps_fix?: number | null;
+  satellites?: number | null;
+  hdop?: number | null;
   current_waypoint?: number | null;
+  source_ip?: string | null;
 }
 
 export interface FlightEventRecord {
@@ -432,6 +453,12 @@ export interface FlightAnalysisReport {
   completed: boolean;
   duration_s: number;
   flight_modes: string[];
+  mode_transitions?: {
+    timestamp: number;
+    from_mode?: string | null;
+    to_mode: string;
+    rel_alt?: number | null;
+  }[];
   telemetry_summary: {
     sample_count: number;
     max_alt_m: number;
@@ -630,4 +657,101 @@ export interface IncidentDetailResponse {
   triggered_alerts: TriggeredAlertForensic[];
   triggered_events: TriggeredEventSnapshot[];
   packet_logs: TsharkCaptureResponse;
+}
+
+export interface TimelineBucket {
+  idx: number;
+  start_ts: number;
+  end_ts: number;
+  telemetry_count: number;
+  alert_count: number;
+  critical_count: number;
+}
+
+export interface ChainEvidenceRecord {
+  evidence_id: string;
+  seq: number;
+  artifact_type: string;
+  source: string;
+  summary: string;
+  alert_id?: string | null;
+  rule_id?: string | null;
+  payload_sha256: string;
+  entry_hash: string;
+  prev_hash: string;
+  hmac_present: boolean;
+  incident_ids: string[];
+  flight_session_id?: string | null;
+  provenance?: Record<string, unknown>;
+  timestamp: number;
+  timestamp_iso: string;
+}
+
+export interface ChainStep {
+  stage: string;
+  tab: "tshark" | "events" | "rule" | "evidence";
+  status: "ok" | "pending" | string;
+  count: number;
+  detail: string;
+}
+
+export interface ChainAlertItem extends TriggeredAlertForensic {
+  incident_id?: string;
+  evidence_id?: string | null;
+  flight_session_id?: string | null;
+}
+
+export interface InvestigationPivot {
+  incidentId?: string | null;
+  alertId?: string | null;
+  sessionId?: string | null;
+  srcIp?: string | null;
+  ruleId?: string | null;
+  query?: string;
+  tab?: "events" | "tshark" | "rule" | "evidence";
+  originLabel?: string;
+}
+
+export interface InvestigationChainResponse {
+  pivot: {
+    incident_id?: string | null;
+    alert_id?: string | null;
+    session_id?: string | null;
+    src_ip?: string | null;
+    rule_id?: string | null;
+    query?: string;
+    start_ts?: number | null;
+    end_ts?: number | null;
+  };
+  timeline_buckets: TimelineBucket[];
+  facets: Record<string, ArkimeFacetBucket[]>;
+  incidents: SOCIncident[];
+  persisted_incidents?: SOCIncident[];
+  selected_incident?: SOCIncident | null;
+  selected_rule?: RuleSpecDetail | null;
+  risk_explanation?: Record<string, unknown>;
+  alerts: ChainAlertItem[];
+  telemetry: RealtimeLogEntry[];
+  packet_logs: TsharkCaptureResponse;
+  evidence: ChainEvidenceRecord[];
+  correlation_chain: ChainStep[];
+}
+
+export interface CampaignRecord {
+  campaign_id: string;
+  scope: "FLIGHT_SESSION" | "IDLE_WINDOW" | string;
+  flight_session_id?: string | null;
+  source_ips: string[];
+  rule_sequence: string[];
+  unique_rules: string[];
+  tactics: string[];
+  incident_ids: string[];
+  alert_count: number;
+  highest_severity: Severity;
+  peak_risk_score: number;
+  first_seen: number;
+  last_seen: number;
+  duration_s: number;
+  is_multi_stage: boolean;
+  latest_description: string;
 }

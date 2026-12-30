@@ -1,3 +1,4 @@
+import { formatIstTime } from "../utils/time";
 import React, { useState } from "react";
 import { AlertTriangle, CheckCircle2, Compass, ShieldCheck } from "lucide-react";
 import type { MissionState, RuleStatus, SecurityAlert } from "../types/soc";
@@ -99,7 +100,7 @@ export const RulesMissionView: React.FC<Props> = ({ rules, mission, alerts = [] 
                         {a.supporting_data?.source_ip || "—"} {a.supporting_data?.source_host ? `(${a.supporting_data.source_host})` : ""}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-[11px] text-slate-400">
-                        {new Date(a.timestamp * 1000).toLocaleTimeString()}
+                        {formatIstTime(a.timestamp)}
                       </td>
                     </tr>
                   ))

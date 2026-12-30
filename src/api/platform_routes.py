@@ -283,6 +283,12 @@ async def get_platform_incident(
     linked_evidence = [
         e for eid in inc["evidence_ids"] if (e := svc.forensics.get_evidence(eid)) is not None
     ]
+    if not linked_evidence and hasattr(svc, "_query_evidence_for_chain"):
+        linked_evidence = svc._query_evidence_for_chain(
+            rule_ids=list(inc.get("rule_ids") or [inc.get("primary_rule_id", "")]),
+            incident_id=incident_id,
+            limit=25,
+        )
     from src.security.mitre_ics import get_mitre_for_rule
     mitre = get_mitre_for_rule(inc.get("primary_rule_id", ""))
     correlation_chain = [
@@ -328,6 +334,8 @@ async def transition_platform_incident(
             svc.triage_alert(aid, legacy_status, analyst=principal.actor, note=req.note)
         except Exception:
             pass
+    svc._alert_version += 1
+    svc._state_version += 1
     return {"incident": updated, "counts": svc.incidents_mgr.summary_counts()}
 
 
@@ -608,8 +616,7 @@ async def get_security_posture(principal: Principal = Depends(require_role("view
     findings = svc.assessment.list_findings()
     eval_data = load_latest_evaluation()
     eval_f1 = ((eval_data or {}).get("controlled_synthetic") or {}).get("f1_score")
-    custody = svc.forensics.list_custody(limit=50)
-    last_ver = next((c for c in custody if c["action"] in ("VERIFIED", "TAMPER_DETECTED")), None)
+    last_ver = svc.forensics.get_last_verification()
     ver_ok = (last_ver["action"] == "VERIFIED") if last_ver else None
     posture = compute_security_posture(
         findings=findings,
@@ -705,6 +712,110 @@ async def download_incident_pdf(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename=aeroshield-{incident_id}.pdf"},
+    )
+
+
+@platform_router.get("/api/reports/incident/{incident_id}/bundle.zip")
+async def download_incident_bundle_zip(
+    incident_id: str,
+    principal: Principal = Depends(require_role("analyst")),
+):
+    """Export a self-contained verifiable Forensic Case Bundle (.zip) with SHA-256 manifest."""
+    import hashlib
+    import io as _io
+    import json as _json
+    import zipfile
+    from src.reports.pdf_report import build_incident_pdf
+
+    svc = _svc()
+    _sync_incidents_now(svc)
+    inc = svc.incidents_mgr.get_incident(incident_id)
+    if not inc:
+        raise HTTPException(status_code=404, detail=f"Incident not found: {incident_id}")
+
+    linked_findings = [f for fid in inc["finding_ids"] if (f := svc.assessment.get_finding(fid)) is not None]
+    linked_evidence = [e for eid in inc["evidence_ids"] if (e := svc.forensics.get_evidence(eid)) is not None]
+    if not linked_evidence and hasattr(svc, "_query_evidence_for_chain"):
+        linked_evidence = svc._query_evidence_for_chain(
+            rule_ids=list(inc.get("rule_ids") or [inc.get("primary_rule_id", "")]),
+            incident_id=incident_id,
+            limit=200,
+        )
+    verify = svc.forensics.verify_integrity(actor=principal.actor, actor_role=principal.role)
+    pdf_bytes = build_incident_pdf(inc, linked_findings, linked_evidence, verify)
+    pcap_bytes = b""
+    try:
+        pcap_bytes = svc.build_forensic_pcap(incident_id=incident_id, source="live", limit=300)
+    except Exception:
+        pcap_bytes = b""
+
+    ev_ids = {e.get("evidence_id") for e in linked_evidence if e.get("evidence_id")}
+    custody_rows = [
+        c for c in svc.forensics.list_custody(limit=500)
+        if not c.get("evidence_id") or c.get("evidence_id") in ev_ids
+    ]
+
+    readme = (
+        f"AeroShield Forensic Case Bundle — {incident_id}\n"
+        "================================================\n\n"
+        "Contents:\n"
+        "  - incident.json        Incident record, risk explanation, triage notes & timeline\n"
+        "  - evidence.jsonl       Linked SHA-256/HMAC evidence chain records\n"
+        "  - custody_log.jsonl    Relevant chain-of-custody audit log entries\n"
+        "  - incident_report.pdf  Formatted PDF 1.4 investigation report\n"
+        "  - packets.pcap         Windowed MAVLink packet capture (if available)\n"
+        "  - manifest.sha256      SHA-256 digest of every file above\n\n"
+        "Verification:\n"
+        "  sha256sum -c manifest.sha256\n\n"
+        "Trust Boundary Notice:\n"
+        "  SHA-256 digests + local HMAC-SHA256 signing verify internal consistency against accidental\n"
+        "  modification. They do NOT protect against an adversary controlling both SQLite and the local\n"
+        "  HMAC key. Store AEROSHIELD_FORENSICS_HMAC_KEY in KMS/HSM for legal non-repudiation.\n"
+    ).encode("utf-8")
+
+    files: dict[str, bytes] = {
+        "incident.json": _json.dumps(
+            {"incident": inc, "findings": linked_findings, "integrity": verify},
+            indent=2,
+            default=str,
+        ).encode("utf-8"),
+        "evidence.jsonl": "\n".join(_json.dumps(e, sort_keys=True, default=str) for e in linked_evidence).encode("utf-8"),
+        "custody_log.jsonl": "\n".join(_json.dumps(c, sort_keys=True, default=str) for c in custody_rows).encode("utf-8"),
+        "incident_report.pdf": pdf_bytes,
+        "README.txt": readme,
+    }
+    if pcap_bytes:
+        files["packets.pcap"] = pcap_bytes
+
+    manifest_lines = [
+        f"{hashlib.sha256(data).hexdigest()}  {name}"
+        for name, data in sorted(files.items())
+    ]
+    files["manifest.sha256"] = ("\n".join(manifest_lines) + "\n").encode("utf-8")
+
+    buf = _io.BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, data in sorted(files.items()):
+            zf.writestr(name, data)
+
+    # Record bundle export in custody log
+    try:
+        with svc.db.connect() as conn:
+            svc.forensics._append_custody(
+                conn,
+                None,
+                "EXPORTED",
+                principal.actor,
+                principal.role,
+                f"Exported forensic case bundle {incident_id}.zip ({len(linked_evidence)} evidence rows, {len(files)} files).",
+            )
+    except Exception:
+        pass
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename=aeroshield-{incident_id}-bundle.zip"},
     )
 
 
@@ -813,5 +924,5 @@ async def get_flight_session_report(
         raise HTTPException(status_code=404, detail=f"Flight session not found: {session_id}")
     report = svc.flight_lifecycle.sessions.get_latest_analysis_report(session_id)
     if not report:
-        raise HTTPException(status_code=404, detail=f"No analysis report generated yet for {session_id}")
+        return {"report": None, "status": "not_generated"}
     return {"report": report}

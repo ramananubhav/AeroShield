@@ -124,3 +124,62 @@ def test_pdf_reports_and_endpoints(tmp_path: Path):
     assert build_incident_pdf(
         svc.incidents_mgr.get_incident("INC-TEST-1"), [], [], svc.forensics.verify_integrity()
     ).startswith(b"%PDF-1.4")
+
+
+def test_posture_retains_last_verification_past_50_collected_rows(tmp_path: Path):
+    svc = IDSService()
+    db = PlatformDB(tmp_path / "posture.db")
+    svc.db = db
+    svc.assessment = VulnerabilityAssessmentService(db)
+    svc.incidents_mgr = IncidentManager(db)
+    svc.forensics = ForensicEvidenceStore(db, vault_dir=tmp_path / "v", key_path=tmp_path / ".k")
+    set_service(svc)
+
+    svc.forensics.record_evidence("ALERT", "ids:R007", "Low battery", {"rule_id": "R007"})
+    assert svc.forensics.verify_integrity()["verified"] is True
+    for i in range(60):
+        svc.forensics.record_evidence("ALERT", "ids:R007", "Low battery", {"rule_id": "R007", "seq": i})
+
+    last = svc.forensics.get_last_verification()
+    assert last is not None and last["action"] == "VERIFIED"
+
+    client = TestClient(app)
+    pillars = client.get("/api/posture").json()["posture"]["pillars"]
+    readiness = next(p for p in pillars if "Detection & Forensics" in p["name"])
+    assert "forensics=verified" in readiness["detail"]
+
+
+def test_r007_emits_single_specific_reason_code():
+    from src.detection.specs import DetectorEvaluation
+    from src.detectors.level0.sanity import SanityDetector
+    from src.models import UAVEvent, UAVState
+
+    det = SanityDetector()
+    st_low = UAVState()
+    st_low.last_battery = {"voltage": 6.2, "current": 1.0, "remaining": 20}
+    res_low = det.check(UAVEvent(drone_id="UAV-01", event_type="BATTERY"), st_low)
+    r007_low = [DetectorEvaluation.from_result(r) for r in res_low if r.rule_id == "R007"]
+    assert len(r007_low) == 1 and r007_low[0].reason_codes == ("BATT_UNDER_10",)
+
+    st_high = UAVState()
+    st_high.last_battery = {"voltage": 18.5, "current": 1.0, "remaining": 100}
+    res_high = det.check(UAVEvent(drone_id="UAV-01", event_type="BATTERY"), st_high)
+    r007_high = [DetectorEvaluation.from_result(r) for r in res_high if r.rule_id == "R007"]
+    assert len(r007_high) == 1 and r007_high[0].reason_codes == ("BATT_OVER_16",)
+
+
+def test_effective_flight_phase_returns_idle_when_disarmed_confirmed(tmp_path: Path):
+    from src.flight.lifecycle_manager import FlightLifecycleManager
+    from src.models import UAVEvent
+
+    svc = IDSService()
+    svc.db = PlatformDB(tmp_path / "phase.db")
+    svc.flight_lifecycle = FlightLifecycleManager(svc.db, drone_id="UAV-01")
+    svc.engine.level3.flight_state.update_from_mode("STABILIZE")
+    assert svc.engine.level3.get_flight_phase() == "CRUISE"
+    svc.flight_lifecycle.on_event(
+        UAVEvent(drone_id="UAV-01", event_type="HEARTBEAT", flight_mode="STABILIZE", armed=False, component_id=1),
+        {"flight_mode": "STABILIZE", "armed": False},
+    )
+    assert svc.get_status()["flight_state"] == "IDLE"
+    assert svc.get_mission_state()["flight_phase"] == "IDLE"

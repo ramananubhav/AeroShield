@@ -7,6 +7,8 @@ interface Props {
   mavproxy?: MAVProxyTelemetryPayload;
   flight?: FlightStateSnapshot;
   alerts: SecurityAlert[];
+  onOpenLifecycle?: () => void;
+  theme?: "dark" | "light";
   onAction: (label: string, url: string, body?: unknown) => Promise<void>;
   busyAction: string;
 }
@@ -156,7 +158,11 @@ const PRESETS: { id: string; label: string; channels: string[] }[] = [
   { id: "ekf", label: "Vibration & EKF Variance", channels: ["VIBRATION.vibe_x", "VIBRATION.vibe_y", "VIBRATION.vibe_z", "EKF_STATUS_REPORT.pos_horiz_var"] },
 ];
 
-export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, flight, alerts, onAction, busyAction }) => {
+export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, flight, alerts, onOpenLifecycle, theme = "dark", onAction, busyAction }) => {
+  const isLight = theme === "light";
+  const plotBg = isLight ? "#ffffff" : "#0b1220";
+  const plotGrid = isLight ? "#e2e8f0" : "#1b263b";
+  const plotText = isLight ? "#1e293b" : "#cbd5e1";
   const [viewMode, setViewMode] = useState<"subplots" | "overlay">("subplots");
   const [selectedChannels, setSelectedChannels] = useState<string[]>(PRESETS[0].channels);
   const [showModeAnnotations, setShowModeAnnotations] = useState<boolean>(true);
@@ -257,17 +263,24 @@ export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, flight, alerts,
         el,
         traces,
         {
-          paper_bgcolor: "#080e1d",
-          plot_bgcolor: "#080e1d",
+          paper_bgcolor: plotBg,
+          plot_bgcolor: plotBg,
           grid: { rows: 4, columns: 1, subplots: [["xy"], ["xy2"], ["xy3"], ["xy4"]], roworder: "top to bottom" },
-          margin: { t: 16, r: 18, b: 36, l: 56 },
-          font: { color: "#cbd5e1", size: 10, family: "ui-monospace, monospace" },
-          xaxis: { title: "MAVProxy Flight Time (s)", gridcolor: "#17243f", anchor: "y4" },
-          yaxis: { title: "Attitude (°)", gridcolor: "#17243f", domain: [0.78, 1.0] },
-          yaxis2: { title: "Alt (m)", gridcolor: "#17243f", domain: [0.52, 0.74] },
-          yaxis3: { title: "IMU (m/s²)", gridcolor: "#17243f", domain: [0.26, 0.48] },
-          yaxis4: { title: "Volt / Sats", gridcolor: "#17243f", domain: [0.0, 0.22] },
-          legend: { orientation: "h", y: 1.07, bgcolor: "rgba(0,0,0,0)", font: { size: 10 } },
+          margin: { t: 92, r: 22, b: 44, l: 58 },
+          font: { color: plotText, size: 10, family: "ui-monospace, monospace" },
+          xaxis: { title: "Flight Time (s)", gridcolor: plotGrid, anchor: "y4" },
+          yaxis: { title: "Att (°)", gridcolor: plotGrid, domain: [0.77, 0.99] },
+          yaxis2: { title: "Alt (m)", gridcolor: plotGrid, domain: [0.51, 0.72] },
+          yaxis3: { title: "IMU (m/s²)", gridcolor: plotGrid, domain: [0.25, 0.46] },
+          yaxis4: { title: "Volt / Sats", gridcolor: plotGrid, domain: [0.0, 0.20] },
+          legend: {
+            orientation: "h",
+            x: 0,
+            y: 1.24,
+            yanchor: "top",
+            bgcolor: "rgba(0,0,0,0)",
+            font: { size: 10, color: plotText },
+          },
           hovermode: "x unified",
           shapes,
           annotations,
@@ -282,20 +295,20 @@ export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, flight, alerts,
       el,
       traces.length > 0 ? traces : [{ type: "scatter", x: [0], y: [0], name: "Select sensor channels" }],
       {
-        paper_bgcolor: "#080e1d",
-        plot_bgcolor: "#080e1d",
-        margin: { t: 28, r: 20, b: 40, l: 54 },
-        font: { color: "#cbd5e1", size: 11, family: "ui-monospace, monospace" },
-        xaxis: { title: "MAVProxy Flight Time (s)", gridcolor: "#17243f", zerolinecolor: "#1e293b" },
-        yaxis: { gridcolor: "#17243f", zerolinecolor: "#1e293b", autorange: true },
-        legend: { orientation: "h", y: 1.12, bgcolor: "rgba(0,0,0,0)" },
+        paper_bgcolor: plotBg,
+        plot_bgcolor: plotBg,
+        margin: { t: 54, r: 22, b: 42, l: 58 },
+        font: { color: plotText, size: 11, family: "ui-monospace, monospace" },
+        xaxis: { title: "Flight Time (s)", gridcolor: plotGrid, zerolinecolor: plotGrid },
+        yaxis: { gridcolor: plotGrid, zerolinecolor: plotGrid, autorange: true },
+        legend: { orientation: "h", x: 0, y: 1.15, bgcolor: "rgba(0,0,0,0)", font: { color: plotText } },
         hovermode: "x unified",
         shapes,
         annotations,
       },
       { responsive: true, displaylogo: false }
     );
-  }, [viewMode, selectedChannels, series, minPlotTs, shapes, annotations]);
+  }, [viewMode, selectedChannels, series, minPlotTs, shapes, annotations, plotBg, plotGrid, plotText]);
 
   // Interactive 3D Trajectory Plot (redraw only when GPS point sequence changes)
   useEffect(() => {
@@ -303,7 +316,7 @@ export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, flight, alerts,
     if (!el) return;
     const pts = series.GLOBAL_POSITION_INT || [];
     const lastPt = pts[pts.length - 1];
-    const sig = `${pts.length}:${lastPt ? `${lastPt.t}:${lastPt.rel_alt_m}` : ""}`;
+    const sig = `${pts.length}:${lastPt ? `${lastPt.t}:${lastPt.rel_alt_m}` : ""}:${plotBg}`;
     if (sig === lastTrajSigRef.current) return;
     lastTrajSigRef.current = sig;
     void Plotly.react(
@@ -316,24 +329,24 @@ export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, flight, alerts,
           x: pts.map((p) => p.lon),
           y: pts.map((p) => p.lat),
           z: pts.map((p) => p.rel_alt_m),
-          line: { color: "#38bdf8", width: 4 },
+          line: { color: "#0070ba", width: 4 },
           marker: { size: 3, color: pts.map((p) => p.rel_alt_m), colorscale: "Viridis" },
         },
       ],
       {
-        paper_bgcolor: "#080e1d",
+        paper_bgcolor: plotBg,
         margin: { t: 10, r: 8, b: 8, l: 8 },
-        font: { color: "#cbd5e1", size: 10 },
+        font: { color: plotText, size: 10 },
         scene: {
-          bgcolor: "#080e1d",
-          xaxis: { title: "Lon", gridcolor: "#1e293b" },
-          yaxis: { title: "Lat", gridcolor: "#1e293b" },
-          zaxis: { title: "Rel Alt (m)", gridcolor: "#1e293b" },
+          bgcolor: plotBg,
+          xaxis: { title: "Lon", gridcolor: plotGrid },
+          yaxis: { title: "Lat", gridcolor: plotGrid },
+          zaxis: { title: "Rel Alt (m)", gridcolor: plotGrid },
         },
       },
       { responsive: true, displaylogo: false }
     );
-  }, [series.GLOBAL_POSITION_INT]);
+  }, [series.GLOBAL_POSITION_INT, plotBg, plotGrid, plotText]);
 
   // Live Motor Output PWM Bar Chart
   useEffect(() => {
@@ -354,15 +367,15 @@ export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, flight, alerts,
         },
       ],
       {
-        paper_bgcolor: "#080e1d",
-        plot_bgcolor: "#080e1d",
+        paper_bgcolor: plotBg,
+        plot_bgcolor: plotBg,
         margin: { t: 20, r: 16, b: 36, l: 48 },
-        font: { color: "#cbd5e1", size: 11, family: "ui-monospace, monospace" },
-        yaxis: { title: "PWM (µs)", range: [800, 2100], gridcolor: "#17243f" },
+        font: { color: plotText, size: 11, family: "ui-monospace, monospace" },
+        yaxis: { title: "PWM (µs)", range: [800, 2100], gridcolor: plotGrid },
       },
       { responsive: true, displaylogo: false }
     );
-  }, [latest.SERVO_OUTPUT_RAW]);
+  }, [latest.SERVO_OUTPUT_RAW, plotBg, plotGrid, plotText]);
 
   return (
     <div className="space-y-4">
@@ -433,12 +446,22 @@ export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, flight, alerts,
       </div>
 
       {flight && !flight.session_active && (
-        <div className="rounded-xl border border-slate-700/80 bg-slate-900/70 px-4 py-3 text-xs text-slate-300">
-          <strong className="font-mono text-white">DRONE STATUS: {flight.display_status}</strong> ·{" "}
-          <span className="font-mono text-slate-400">FLIGHT SESSION: NOT ACTIVE</span> —{" "}
-          No active flight session. Telemetry collection is waiting for drone arming. (
-          <span className="font-mono text-emerald-300">{flight.telemetry_metrics?.idle_suppressed_count ?? 0}</span>{" "}
-          routine idle packets suppressed; security IDS remains active.)
+        <div className="soc-surface flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-slate-300">
+            <span className="rounded border border-[#26344f] bg-[#0b1220] px-2 py-0.5 font-mono text-[10px] font-bold text-slate-200">
+              {flight.display_status}
+            </span>
+            <span>
+              {(status?.message_count ?? 0) > 0
+                ? `Showing buffered flight waveform (${status?.message_count ?? 0} samples). Drone is currently IDLE — live recording resumes on next arm.`
+                : "No active flight session. Telemetry plots populate automatically once the drone arms."}
+            </span>
+          </div>
+          {onOpenLifecycle && (
+            <button onClick={onOpenLifecycle} className="soc-btn-ghost shrink-0">
+              View Flight Sessions &amp; Reports →
+            </button>
+          )}
         </div>
       )}
 
@@ -550,7 +573,7 @@ export const MavproxyPlotterView: React.FC<Props> = ({ mavproxy, flight, alerts,
                 </select>
               </div>
             </div>
-            <div ref={mainPlotRef} className={viewMode === "subplots" ? "h-[460px] w-full" : "h-[360px] w-full"} />
+            <div ref={mainPlotRef} className={viewMode === "subplots" ? "h-[540px] w-full" : "h-[380px] w-full"} />
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

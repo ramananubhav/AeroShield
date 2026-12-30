@@ -14,6 +14,9 @@ interface EvalRuleRow {
   f1_score: number;
   fpr: number;
   avg_processing_ms: number | null;
+  p50_processing_ms?: number | null;
+  p95_processing_ms?: number | null;
+  p99_processing_ms?: number | null;
   mitre_ics: { mapped: boolean; technique_id: string | null; technique_name: string };
 }
 
@@ -33,6 +36,9 @@ interface EvalReport {
     recall: number;
     f1_score: number;
     fpr: number;
+    latency_p50_ms?: number | null;
+    latency_p95_ms?: number | null;
+    latency_p99_ms?: number | null;
     per_rule: EvalRuleRow[];
   };
   live_dvd_benign_baseline: {
@@ -138,6 +144,9 @@ export const DetectionEvaluationPanel: React.FC = () => {
 
           <div className="rounded-lg border border-slate-800 bg-[#070c18] px-3 py-2 font-mono text-[11px] text-slate-300">
             Dataset A: TP={cs!.tp} FP={cs!.fp} FN={cs!.fn} TN={cs!.tn} ({cs!.attack_cases_total} attack variants, {cs!.benign_events_total} benign events)
+            {cs!.latency_p50_ms != null && (
+              <> · Latency p50/p95/p99: {cs!.latency_p50_ms}/{cs!.latency_p95_ms}/{cs!.latency_p99_ms} ms</>
+            )}
             {live?.measured && (
               <>
                 {" · "}Dataset B (Live DVD {live.duration_s}s): {live.events_observed} events, {live.total_alerts} alert(s), by_rule={JSON.stringify(live.alerts_by_rule)}
@@ -155,6 +164,7 @@ export const DetectionEvaluationPanel: React.FC = () => {
                   <th className="px-3 py-2">Recall</th>
                   <th className="px-3 py-2">F1</th>
                   <th className="px-3 py-2">FPR</th>
+                  <th className="px-3 py-2">p50/p95 ms</th>
                   <th className="px-3 py-2">MITRE ATT&amp;CK (ICS)</th>
                 </tr>
               </thead>
@@ -167,6 +177,9 @@ export const DetectionEvaluationPanel: React.FC = () => {
                     <td className="px-3 py-2 text-emerald-300">{r.recall.toFixed(2)}</td>
                     <td className="px-3 py-2 text-sky-300">{r.f1_score.toFixed(2)}</td>
                     <td className={`px-3 py-2 ${r.fpr > 0 ? "text-amber-300" : "text-slate-400"}`}>{r.fpr.toFixed(2)}</td>
+                    <td className="px-3 py-2 text-slate-300">
+                      {r.p50_processing_ms != null ? `${r.p50_processing_ms}/${r.p95_processing_ms}` : "—"}
+                    </td>
                     <td className="px-3 py-2 font-sans text-slate-300">
                       {r.mitre_ics?.mapped ? `${r.mitre_ics.technique_id} · ${r.mitre_ics.technique_name}` : "Unmapped"}
                     </td>

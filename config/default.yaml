@@ -28,19 +28,20 @@ detection:
     max_altitude: 10000.0       # meters
   level1:
     enabled: true
-    max_message_rate: 100       # Hz
+    max_message_rate: 180       # Hz (calibrated above benign AUTO mission-upload bursts ~126 Hz)
     telemetry_gap_threshold: 1.0  # seconds
     known_system_ids: [1]
-    known_component_ids: [1, 200]
+    known_component_ids: [1, 191, 200]
   level2:
     enabled: true
     gps_imu_threshold: 5.0      # m/s disagreement
     gps_velocity_threshold: 10.0 # m/s disagreement
     min_gps_satellites: 6
     min_gps_fix: 3
+    require_prior_gps_fix: true # suppress cold-boot GPS warm-up (fix 0/1) until first 3D lock
     # R009 sub-checks merged from Path B (Step 2)
     baro_alt_threshold: 300.0          # m, GPS-alt vs baro-alt disagreement
-    imu_magnitude_threshold: 50.0      # deg/s, merged IMU angular-rate magnitude
+    imu_magnitude_threshold: 80.0      # deg/s (calibrated above benign AUTO turns ~57 deg/s)
     velocity_magnitude_threshold: 30.0 # m/s, merged GPS velocity magnitude
     max_cyber_physical_age: 5.0        # s, max age for merged rate checks (data presence guard)
   level3:

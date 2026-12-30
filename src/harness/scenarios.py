@@ -400,16 +400,16 @@ class ImpossibleClimbRate(ActiveScenario):
 
 
 class MessageFlood(ActiveScenario):
-    """ACT-L01: message rate flood > 100 Hz -> R005 (COMMUNICATION)."""
+    """ACT-L01: message rate flood > 180 Hz -> R005 (COMMUNICATION)."""
     attack_id = "ACT-L01"
     attack_rule_ids = ("R005",)
     attack_category = "COMMUNICATION"
 
     def attack_steps(self, k, t):
-        # Send 30 heartbeats per tick to create a high-density flood
+        # Send 40 heartbeats per tick (240 in 0.3s) to create a high-density flood
         return [HarnessStep(t, self.drone.heartbeat(system=1, component=1),
                             is_attack=True, attack_id=self.attack_id)
-                for _ in range(30)]
+                for _ in range(40)]
 
 
 class TimestampBackward(ActiveScenario):

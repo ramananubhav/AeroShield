@@ -17,10 +17,10 @@ class CommunicationDetector:
 
     def __init__(self, config: dict = None):
         self.config = config or {}
-        self.max_message_rate = self.config.get("max_message_rate", 100)
+        self.max_message_rate = self.config.get("max_message_rate", 180)
         self.telemetry_gap_threshold = self.config.get("telemetry_gap_threshold", 1.0)
         self.known_system_ids: Set[int] = set(self.config.get("known_system_ids", [1]))
-        self.known_component_ids: Set[int] = set(self.config.get("known_component_ids", [1, 200]))
+        self.known_component_ids: Set[int] = set(self.config.get("known_component_ids", [1, 191, 200]))
 
         self.message_counts = defaultdict(int)  # type: ignore
         self.rate_window: deque = deque()
@@ -32,9 +32,8 @@ class CommunicationDetector:
         self.last_source_timestamp = None  # R010 source-clock track (time_boot_ms)
         self._observed_silence_gap = 0.0  # R012 blackout latched when non-telemetry wakes link first
 
-    def reset(self):
-        """Reset communication detector state."""
-        self.message_counts.clear()
+    def reset_stream_baseline(self):
+        """Reset ephemeral clock, rate, and silence-gap baselines (e.g. on SITL reboot)."""
         self.rate_window.clear()
         self.rate_alarm_active = False
         self.last_telemetry_time = 0.0
@@ -43,6 +42,11 @@ class CommunicationDetector:
         self.last_event_time = 0.0
         self.last_source_timestamp = None
         self._observed_silence_gap = 0.0
+
+    def reset(self):
+        """Reset communication detector state."""
+        self.message_counts.clear()
+        self.reset_stream_baseline()
 
     def check(self, event: UAVEvent, state: UAVState) -> List[DetectionResult]:
         """Run all communication checks."""

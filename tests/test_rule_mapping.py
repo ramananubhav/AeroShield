@@ -139,7 +139,7 @@ def test_r009_five_sub_check_metadata_pinned():
         "gps_velocity_threshold": 10.0,
         "min_velocity_speed": 1.0,
         "baro_alt_threshold": 300.0,
-        "imu_magnitude_threshold": 50.0,
+        "imu_magnitude_threshold": 80.0,
         "velocity_magnitude_threshold": 30.0,
         "max_cyber_physical_age": 5.0,
     }.items():
@@ -237,9 +237,9 @@ def test_known_ids_config_matches_spec_and_detector():
     cfg = config.detection
     d1 = CommunicationDetector(cfg["level1"])
     assert set(cfg["level1"]["known_system_ids"]) == {1}
-    assert set(cfg["level1"]["known_component_ids"]) == {1, 200}
+    assert set(cfg["level1"]["known_component_ids"]) == {1, 191, 200}
     assert d1.known_system_ids == {1}
-    assert d1.known_component_ids == {1, 200}
+    assert d1.known_component_ids == {1, 191, 200}
 
 
 # ---------------------------------------------------------------------------

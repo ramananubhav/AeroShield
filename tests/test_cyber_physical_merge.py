@@ -85,14 +85,14 @@ def test_imu_fires_on_high_rate_magnitude():
     state = make_state(
         last_position=POSITION,
         last_position_time=1000.0,
-        last_attitude={"rollspeed": 40.0, "pitchspeed": 30.0, "yawspeed": 20.0},
+        last_attitude={"rollspeed": 70.0, "pitchspeed": 50.0, "yawspeed": 30.0},
     )
     results = r009_results(detector, event, state)
     assert len(results) == 1
     result = results[0]
     assert result.evidence["reason_code"] == "IMU_ACCEL_DISC"
     assert result.confidence == 0.85
-    assert result.evidence["imu_magnitude"] > 50.0
+    assert result.evidence["imu_magnitude"] > 80.0
 
 
 def test_imu_silent_when_rates_are_normal():
@@ -101,7 +101,7 @@ def test_imu_silent_when_rates_are_normal():
     state = make_state(
         last_position=POSITION,
         last_position_time=1000.0,
-        last_attitude={"rollspeed": 30.0, "pitchspeed": 20.0, "yawspeed": 10.0},
+        last_attitude={"rollspeed": 40.0, "pitchspeed": 30.0, "yawspeed": 20.0},
     )
     assert r009_results(detector, event, state) == []
 

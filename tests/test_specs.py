@@ -109,10 +109,10 @@ def test_r004_r005_r010_r012_communication_thresholds():
     r010 = specs.get_rule_spec("R010")
     r012 = specs.get_rule_spec("R012")
 
-    assert comm.max_message_rate == r005.thresholds["max_message_rate"] == 100.0
+    assert comm.max_message_rate == r005.thresholds["max_message_rate"] == 180.0
     assert comm.telemetry_gap_threshold == r012.thresholds["telemetry_gap_threshold"] == 1.0
     assert comm.known_system_ids == {1}
-    assert comm.known_component_ids == {1, 200}
+    assert comm.known_component_ids == {1, 191, 200}
     assert r010.thresholds == {}
     # R004 has no numeric thresholds; semantically it is the membership check
     # against the two seeded known sets.
@@ -226,7 +226,7 @@ def test_r009_l2_thresholds():
     assert cp.min_gps_satellites == r011_thresholds("min_gps_satellites") == 6.0
     assert r009.thresholds["guard_position_speed"] == 5.0
     assert cp.baro_alt_threshold == r009.thresholds["baro_alt_threshold"] == 300.0
-    assert cp.imu_magnitude_threshold == r009.thresholds["imu_magnitude_threshold"] == 50.0
+    assert cp.imu_magnitude_threshold == r009.thresholds["imu_magnitude_threshold"] == 80.0
     assert cp.velocity_magnitude_threshold == r009.thresholds["velocity_magnitude_threshold"] == 30.0
     assert cp.max_cyber_physical_age == r009.thresholds["max_cyber_physical_age"] == 5.0
 

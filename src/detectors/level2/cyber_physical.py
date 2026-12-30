@@ -23,13 +23,14 @@ class CyberPhysicalDetector:
         self.gps_velocity_threshold = self.config.get("gps_velocity_threshold", 10.0)
         self.min_gps_satellites = self.config.get("min_gps_satellites", 6)
         self.min_gps_fix = self.config.get("min_gps_fix", 3)
+        self.require_prior_gps_fix = bool(self.config.get("require_prior_gps_fix", False))
 
         # Merged Path B R009 sub-checks (Step 2). Thresholds mirror the legacy
         # implementations (RuleEngine._check_gps_imu_disagreement and
         # CyberPhysicalEngine thresholds) and are guarded by data presence so
         # they never fire on S00-S11.
         self.baro_alt_threshold = self.config.get("baro_alt_threshold", 300.0)
-        self.imu_magnitude_threshold = self.config.get("imu_magnitude_threshold", 50.0)
+        self.imu_magnitude_threshold = self.config.get("imu_magnitude_threshold", 80.0)
         self.velocity_magnitude_threshold = self.config.get("velocity_magnitude_threshold", 30.0)
         self.max_cyber_physical_age = self.config.get("max_cyber_physical_age", 5.0)
 
@@ -37,6 +38,7 @@ class CyberPhysicalDetector:
         self._flat_attitude_streak = 0
         self._prev_speed: Optional[float] = None
         self._prev_speed_time: float = 0.0
+        self._gps_lock_acquired: bool = False
     
     def check(self, event: UAVEvent, state: UAVState) -> List[DetectionResult]:
         """Run all cyber-physical consistency checks."""
@@ -214,31 +216,34 @@ class CyberPhysicalDetector:
         if state.last_gps_quality:
             fix_type = state.last_gps_quality.get("fix_type", 0)
             satellites = state.last_gps_quality.get("satellites", 0)
-            
-            if fix_type < self.min_gps_fix:
-                results.append(DetectionResult(
-                    rule_id="R011",
-                    detector="cyber_physical",
-                    category="TELEMETRY",
-                    confidence=0.5,
-                    description=f"Poor GPS fix: type {fix_type} (min {self.min_gps_fix})",
-                    indicators=[
-                        f"Fix type: {fix_type}",
-                        f"Satellites: {satellites}",
-                    ],
-                    evidence={"fix_type": fix_type, "satellites": satellites},
-                ))
-            
-            if satellites < self.min_gps_satellites:
-                results.append(DetectionResult(
-                    rule_id="R011",
-                    detector="cyber_physical",
-                    category="TELEMETRY",
-                    confidence=0.4,
-                    description=f"Low satellite count: {satellites} (min {self.min_gps_satellites})",
-                    indicators=[f"Satellites: {satellites}"],
-                    evidence={"satellites": satellites},
-                ))
+
+            if fix_type >= self.min_gps_fix and satellites >= self.min_gps_satellites:
+                self._gps_lock_acquired = True
+            elif not self.require_prior_gps_fix or self._gps_lock_acquired:
+                if fix_type < self.min_gps_fix:
+                    results.append(DetectionResult(
+                        rule_id="R011",
+                        detector="cyber_physical",
+                        category="TELEMETRY",
+                        confidence=0.5,
+                        description=f"Poor GPS fix: type {fix_type} (min {self.min_gps_fix})",
+                        indicators=[
+                            f"Fix type: {fix_type}",
+                            f"Satellites: {satellites}",
+                        ],
+                        evidence={"fix_type": fix_type, "satellites": satellites},
+                    ))
+
+                if satellites < self.min_gps_satellites:
+                    results.append(DetectionResult(
+                        rule_id="R011",
+                        detector="cyber_physical",
+                        category="TELEMETRY",
+                        confidence=0.4,
+                        description=f"Low satellite count: {satellites} (min {self.min_gps_satellites})",
+                        indicators=[f"Satellites: {satellites}"],
+                        evidence={"satellites": satellites},
+                    ))
         
         return results
     
@@ -248,3 +253,4 @@ class CyberPhysicalDetector:
         self._flat_attitude_streak = 0
         self._prev_speed = None
         self._prev_speed_time = 0.0
+        self._gps_lock_acquired = False

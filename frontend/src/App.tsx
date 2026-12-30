@@ -664,6 +664,7 @@ export default function App() {
             <FlightLifecycleView
               flight={data?.flight}
               telemetry={telemetry}
+              dvdStages={data?.dvd_ports?.stages}
               theme={theme}
               onNavigate={(tab) => setActiveTab(tab)}
               onOpenInvestigation={openInvestigation}
@@ -1168,45 +1169,86 @@ export default function App() {
                   </div>
                 </div>
                 </div>
-              ) : (
+              ) : (() => {
+                const stagesList = data?.dvd_ports?.stages || [];
+                const stageMap = new Map(stagesList.map((s) => [s.code.toLowerCase(), s.status.toLowerCase()]));
+                const hasStages = stagesList.length > 0;
+                const getStageState = (code: string): "active" | "enabled" | "disabled" => {
+                  if (!hasStages) return "enabled";
+                  const raw = stageMap.get(code) || "disabled";
+                  if (raw === "active") return "active";
+                  if (raw === "enabled") return "enabled";
+                  return "disabled";
+                };
+                const stageMeta = (state: "active" | "enabled" | "disabled") => {
+                  if (state === "active") {
+                    return {
+                      label: "Active",
+                      cls: "border-emerald-500/50 bg-emerald-500/10 opacity-90 cursor-not-allowed",
+                      badge: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40",
+                    };
+                  }
+                  if (state === "disabled") {
+                    return {
+                      label: "Locked",
+                      cls: "opacity-55 cursor-not-allowed",
+                      badge: "bg-slate-800 text-slate-400 border-slate-700",
+                    };
+                  }
+                  return {
+                    label: "Ready",
+                    cls: "hover:border-sky-400",
+                    badge: "bg-sky-500/15 text-sky-300 border-sky-500/40",
+                  };
+                };
+                const battV = telemetry?.battery?.voltage;
+                const lowBattWarn = typeof battV === "number" && battV > 0 && battV < 10.0;
+                const stageCards = [
+                  { code: "stage1", title: "Stage 1 · Initial Boot", desc: "Start ArduCopter SITL and companion MAVLink router", label: "Initial Boot (Stage 1)" },
+                  { code: "stage2", title: "Stage 2 · Arm & Take-Off", desc: "Switch to GUIDED, arm rotors, and take off to 2.75 m", label: "Arm & Take-Off (Stage 2)" },
+                  { code: "stage3", title: "Stage 3 · Autopilot Flight", desc: "Engage AUTO mode waypoint mission execution", label: "Autopilot Flight (Stage 3)" },
+                  { code: "stage4", title: "Stage 4 · Emergency/RTH Landing", desc: "Command RTL return-to-launch and touch down", label: "Emergency/RTH Landing (Stage 4)" },
+                ];
+                return (
                 <div className="soc-surface p-6">
-                  <h2 className="mb-1 text-base font-semibold text-white">Simulator Flight Controls</h2>
-                  <p className="mb-5 text-xs text-slate-400">
-                    Run flight stages or manage the live companion feed without leaving the console.
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-base font-semibold text-white">Simulator Flight Controls</h2>
+                    <span className="rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-0.5 text-[10px] font-medium text-slate-300">
+                      {hasStages ? "Synced with DVD Simulator (:8000)" : "Waiting for DVD stage status..."}
+                    </span>
+                  </div>
+                  <p className="mb-4 text-xs text-slate-400">
+                    Live stage availability mirrors the Simulator (8000) tab. Attacks are never started automatically.
                   </p>
+                  {lowBattWarn && (
+                    <div className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                      Last reported FC battery is <span className="font-mono font-semibold">{battV.toFixed(2)} V</span> (&lt; 10.0 V).
+                      ArduCopter may refuse Stage 2 arming until you run <span className="font-semibold">Restore Drone State</span> under Attack Simulator.
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    <button
-                      disabled={!!busyAction}
-                      onClick={() => void postAction("Initial Boot (Stage 1)", "/api/ids/dvd/stage/stage1")}
-                      className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
-                    >
-                      <div className="text-xs font-semibold text-white">Stage 1 · Initial Boot</div>
-                      <div className="mt-1 text-[11px] text-slate-400">Start ArduCopter SITL and companion MAVLink router</div>
-                    </button>
-                    <button
-                      disabled={!!busyAction}
-                      onClick={() => void postAction("Arm & Take-Off (Stage 2)", "/api/ids/dvd/stage/stage2")}
-                      className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
-                    >
-                      <div className="text-xs font-semibold text-white">Stage 2 · Arm &amp; Take-Off</div>
-                      <div className="mt-1 text-[11px] text-slate-400">Switch to GUIDED, arm rotors, and take off to 2.75 m</div>
-                    </button>
-                    <button
-                      disabled={!!busyAction}
-                      onClick={() => void postAction("Autopilot Flight (Stage 3)", "/api/ids/dvd/stage/stage3")}
-                      className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
-                    >
-                      <div className="text-xs font-semibold text-white">Stage 3 · Autopilot Flight</div>
-                      <div className="mt-1 text-[11px] text-slate-400">Engage AUTO mode waypoint mission execution</div>
-                    </button>
-                    <button
-                      disabled={!!busyAction}
-                      onClick={() => void postAction("Emergency/RTH Landing (Stage 4)", "/api/ids/dvd/stage/stage4")}
-                      className="soc-surface-muted p-4 text-left transition hover:border-sky-400"
-                    >
-                      <div className="text-xs font-semibold text-white">Stage 4 · Emergency/RTH Landing</div>
-                      <div className="mt-1 text-[11px] text-slate-400">Command RTL return-to-launch and touch down</div>
-                    </button>
+                    {stageCards.map((sc) => {
+                      const st = getStageState(sc.code);
+                      const meta = stageMeta(st);
+                      return (
+                        <button
+                          key={sc.code}
+                          disabled={!!busyAction || st !== "enabled"}
+                          onClick={() => void postAction(sc.label, `/api/ids/dvd/stage/${sc.code}`)}
+                          className={`soc-surface-muted border p-4 text-left transition ${meta.cls}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-white">{sc.title}</span>
+                            {hasStages && (
+                              <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${meta.badge}`}>
+                                {meta.label}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-400">{sc.desc}</div>
+                        </button>
+                      );
+                    })}
                     <button
                       disabled={!!busyAction}
                       onClick={() => void postAction("Connect Drone Feed", "/api/ids/dvd/wire")}
@@ -1232,7 +1274,8 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </div>
           )}
         </main>

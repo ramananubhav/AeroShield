@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import subprocess
 from typing import Dict
 from urllib.parse import urlsplit
 
@@ -290,9 +291,13 @@ _SIMULATOR_UI_FIX = r"""
   });
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", patchIcons);
+    document.addEventListener("DOMContentLoaded", function () {
+      patchIcons();
+      syncStagesFromServer();
+    });
   } else {
     patchIcons();
+    syncStagesFromServer();
   }
   setInterval(syncStagesFromServer, 4000);
 })();
@@ -392,6 +397,10 @@ async def _proxy_http(site: str, path: str, request: Request) -> Response:
     req_headers["host"] = urlsplit(base_url).netloc
     body = await request.body()
 
+    if site == "simulator" and request.method == "POST" and rel_path.strip("/").lower() == "stage1":
+        # Clear prior boot clock/GPS lock before SITL spawns to prevent cross-boot R010/R011 races.
+        _reset_vehicle_baselines()
+
     try:
         client = _get_http_pool()
         upstream = await client.request(
@@ -435,12 +444,179 @@ async def _proxy_http(site: str, path: str, request: Request) -> Response:
     elif site == "gazebo" and rel_path.endswith("gz3d.gui.js"):
         content = _rewrite_gazebo_js(upstream.text).encode("utf-8")
 
+    # Keep DVD simulator stage state honest and prevent poisoned eeprom.bin persisting across resets.
+    if site == "simulator" and request.method == "POST" and upstream.status_code < 400:
+        clean_path = rel_path.strip("/").lower()
+        if clean_path == "reset":
+            await asyncio.to_thread(_clear_fc_eeprom)
+            _reset_vehicle_baselines()
+            _reset_lifecycle_from_simulator()
+            _invalidate_dvd_cache()
+        elif clean_path == "stage1":
+            await asyncio.to_thread(_reset_stale_stages_after_stage1)
+            _invalidate_dvd_cache()
+        elif clean_path == "stage2":
+            armed_ok = await _wait_for_fc_armed(timeout_s=4.0)
+            if not armed_ok:
+                await asyncio.to_thread(_revert_dvd_stage2)
+                _invalidate_dvd_cache()
+                batt_v = _current_battery_v()
+                hint = (
+                    f" (FC battery is {batt_v:.2f} V < 10.0 V)"
+                    if isinstance(batt_v, (int, float)) and 0 < batt_v < 10.0
+                    else ""
+                )
+                return Response(
+                    content=(
+                        f"Stage 2 did not arm the drone{hint}. "
+                        "Click Restore Drone State or Reset Simulator, then retry Stage 1 -> Stage 2."
+                    ),
+                    status_code=409,
+                    media_type="text/plain",
+                )
+            _invalidate_dvd_cache()
+        elif clean_path in ("stage3", "stage4", "stage5"):
+            _invalidate_dvd_cache()
+
     return Response(
         content=content,
         status_code=upstream.status_code,
         headers=resp_headers,
         media_type=ctype.split(";")[0] if ctype else None,
     )
+
+
+def _clear_fc_eeprom() -> None:
+    """Delete persisted ArduCopter eeprom.bin on reset so poisoned attack params do not survive."""
+    try:
+        subprocess.run(
+            ["docker", "exec", "flight-controller", "rm", "-f", "/ardupilot/eeprom.bin"],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def _reset_stale_stages_after_stage1() -> None:
+    """Ensure Stage 1 always leaves Stage 3-6 Disabled so stale completion flags cannot linger."""
+    try:
+        subprocess.run(
+            [
+                "docker", "exec", "simulator", "python3", "-c",
+                "import sqlite3; c=sqlite3.connect('/Simulator/mgmt/instance/stages.db'); "
+                "c.execute(\"UPDATE stage SET status='Active' WHERE code='stage1'\"); "
+                "c.execute(\"UPDATE stage SET status='Enabled' WHERE code='stage2'\"); "
+                "c.execute(\"UPDATE stage SET status='Disabled' WHERE code IN ('stage3','stage4','stage5','stage6')\"); "
+                "c.commit(); c.close()",
+            ],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def _probe_fc_armed_tcp(target_tcp: str = "tcp:127.0.0.1:5760", timeout_s: float = 1.5) -> bool:
+    """Direct read-only MAVLink heartbeat check on FC (sysid=1, compid=1), bypassing capture lag."""
+    try:
+        from pymavlink import mavutil
+        master = mavutil.mavlink_connection(target_tcp, source_system=255)
+        try:
+            deadline = __import__("time").time() + timeout_s
+            while __import__("time").time() < deadline:
+                hb = master.recv_match(type="HEARTBEAT", blocking=True, timeout=0.35)
+                if hb is not None and hb.get_srcSystem() == 1 and hb.get_srcComponent() == 1:
+                    return bool(hb.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
+        finally:
+            master.close()
+    except Exception:
+        pass
+    return False
+
+
+def _revert_dvd_stage2() -> None:
+    """Revert DVD's unconditional Stage 2 Active / Stage 3 Enabled DB write when arming failed."""
+    try:
+        subprocess.run(
+            [
+                "docker", "exec", "simulator", "python3", "-c",
+                "import sqlite3; c=sqlite3.connect('/Simulator/mgmt/instance/stages.db'); "
+                "c.execute(\"UPDATE stage SET status='Enabled' WHERE code='stage2'\"); "
+                "c.execute(\"UPDATE stage SET status='Disabled' WHERE code='stage3'\"); "
+                "c.commit(); c.close()",
+            ],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def _reset_vehicle_baselines() -> None:
+    try:
+        from src.api import routes as api_routes
+        svc = getattr(api_routes, "ids_service", None)
+        if svc is not None and hasattr(svc, "reset_vehicle_baselines"):
+            svc.reset_vehicle_baselines()
+    except Exception:
+        pass
+
+
+def _reset_lifecycle_from_simulator() -> None:
+    try:
+        from src.api import routes as api_routes
+        svc = getattr(api_routes, "ids_service", None)
+        fl = getattr(svc, "flight_lifecycle", None) if svc is not None else None
+        if fl is not None:
+            fl.reset_from_simulator("DVD simulator reset by operator.")
+    except Exception:
+        pass
+
+
+def _invalidate_dvd_cache() -> None:
+    try:
+        from src.api import routes as api_routes
+        svc = getattr(api_routes, "ids_service", None)
+        if svc is not None:
+            svc._dvd_status_cache = None
+    except Exception:
+        pass
+
+
+def _current_battery_v() -> float | None:
+    try:
+        from src.api import routes as api_routes
+        svc = getattr(api_routes, "ids_service", None)
+        if svc is None:
+            return None
+        v = ((svc.telemetry or {}).get("battery") or {}).get("voltage")
+        return float(v) if v is not None else None
+    except Exception:
+        return None
+
+
+async def _wait_for_fc_armed(timeout_s: float = 4.0) -> bool:
+    try:
+        from src.api import routes as api_routes
+        svc = getattr(api_routes, "ids_service", None)
+    except Exception:
+        svc = None
+    deadline = asyncio.get_running_loop().time() + timeout_s
+    while True:
+        if svc is not None:
+            tel = svc.telemetry or {}
+            fl = getattr(svc, "flight_lifecycle", None)
+            if bool(tel.get("armed")) or (fl is not None and fl.is_session_active()):
+                return True
+        if asyncio.get_running_loop().time() >= deadline:
+            break
+        await asyncio.sleep(0.25)
+    # Final direct FC check in case passive capture lagged during Gazebo load.
+    return await asyncio.to_thread(_probe_fc_armed_tcp)
 
 
 @proxy_router.api_route(

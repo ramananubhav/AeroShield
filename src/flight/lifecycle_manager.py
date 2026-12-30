@@ -388,6 +388,54 @@ class FlightLifecycleManager:
                     milestone_field=mfield,
                 )
 
+    def reset_from_simulator(
+        self,
+        reason: str = "DVD simulator reset by operator.",
+        now: Optional[float] = None,
+    ) -> Optional[str]:
+        """Close any active/ERROR session cleanly as INCOMPLETE and return to IDLE on explicit DVD Reset."""
+        ts = float(now if now is not None else time.time())
+        with self._lock:
+            closed_sid = self.active_session_id
+            prev = self.state
+            if closed_sid:
+                self.sessions.update_session_state(
+                    closed_sid,
+                    state="INCOMPLETE",
+                    timestamp=ts,
+                    completed=False,
+                    incomplete_reason=reason,
+                    mark_end=True,
+                )
+                self.sessions.record_event(
+                    session_id=closed_sid,
+                    drone_id=self.drone_id,
+                    timestamp=ts,
+                    event_type="SIMULATOR_RESET",
+                    from_state=prev,
+                    to_state="INCOMPLETE",
+                    source="dvd-simulator",
+                    system_id=None,
+                    severity="INFO",
+                    summary=reason,
+                    telemetry={},
+                    metadata={"previous_state": prev},
+                )
+                self.collector.end_session(closed_sid)
+                self._last_completed_session_id = closed_sid
+            self.active_session_id = None
+            self.state = "IDLE"
+            self._pre_error_state = None
+            self._connection_lost = False
+            self._last_heartbeat_ts = 0.0
+            self._last_heartbeat_wall_ts = 0.0
+            self._last_armed = False
+            self._last_mode = "UNKNOWN"
+            self._last_waypoint = None
+            self._milestones = {}
+            self._last_transition_ts = ts
+            return closed_sid
+
     def check_connection_health(self, now: Optional[float] = None) -> bool:
         """Detect link interruption during an active session without duplicating or losing it."""
         ts = float(now if now is not None else time.time())

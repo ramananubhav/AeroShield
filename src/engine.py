@@ -244,6 +244,20 @@ class IDSEngine:
             "alert_summary": self.alert_generator.get_summary(),
         }
     
+    def reset_vehicle_baselines(self):
+        """Reset ephemeral vehicle stream/clock/phase baselines on simulator reset or reboot.
+
+        Preserves counters, alert history, and forensic capture; clears per-rule
+        burst suppression so a post-reboot attack is not masked.
+        """
+        self.normalizer.reset()
+        self.feature_extractor.reset()
+        self.level0.reset()
+        self.level1.reset_stream_baseline()
+        self.level2.reset()
+        self.level3.reset()
+        self.alert_suppression.clear()
+
     def reset(self):
         """Reset IDS state."""
         self.event_count = 0

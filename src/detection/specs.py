@@ -531,14 +531,14 @@ _rules = [
         optional_fields=(),
         algorithm="Membership check of event.system_id against the known system "
                   "set ({1}) and event.component_id against the known component "
-                  "set ({1, 200}).",
+                  "set ({1, 191, 200}).",
         thresholds={
             "known_system_ids": 1.0,     # placeholder set marker (see sets below)
             "known_component_ids": 1.0,
         },
         normal_condition="system_id and component_id are within the known sets.",
         trigger_condition="system_id NOT in {1} -> confidence 0.9; "
-                          "component_id NOT in {1,200} -> confidence 0.7.",
+                          "component_id NOT in {1,191,200} -> confidence 0.7.",
         reason_codes=("UNKNOWN_SYSTEM", "UNKNOWN_COMPONENT"),
         expected_output="Up to two DetectionResult(rule_id=R004, category=COMMUNICATION).",
         edge_cases=("system_id/component_id None suppresses the check",
@@ -548,7 +548,7 @@ _rules = [
         reconciliation=KEEP_PATH_A,
         divergence_note=("Divergent: Path B applies a 5-message warmup then flags "
                          "unknown ids; Path A flags immediately against the static "
-                         "known sets (seeded {1} and {1,200}). Canonical: Path A "
+                         "known sets (seeded {1} and {1,191,200}). Canonical: Path A "
                          "(immediate)."),
     ),
     RuleSpec(
@@ -565,9 +565,9 @@ _rules = [
         algorithm="Sliding 1-second event-time window counts messages; burst alarm "
                   "is latched until the rate recovers (one alert per burst).",
         thresholds={
-            "max_message_rate": 100.0,   # Hz (CommunicationDetector.max_message_rate)
+            "max_message_rate": 180.0,   # Hz (CommunicationDetector.max_message_rate)
         },
-        normal_condition="rate <= 100 messages in the last 1 s window.",
+        normal_condition="rate <= 180 messages in the last 1 s window.",
         trigger_condition="window count > max_message_rate while alarm inactive.",
         reason_codes=("RATE_GT_100",),
         expected_output="One DetectionResult(rule_id=R005, category=COMMUNICATION, "
@@ -709,7 +709,7 @@ _rules = [
             "gps_velocity_threshold": 10.0,  # m/s discrepancy (L2 config)
             "min_velocity_speed": 1.0,    # m/s velocity gate
             "baro_alt_threshold": 300.0,      # m alt disagreement (merged, Step 2)
-            "imu_magnitude_threshold": 50.0,  # deg/s magnitude (merged, Step 2)
+            "imu_magnitude_threshold": 80.0,  # deg/s magnitude (merged, Step 2)
             "velocity_magnitude_threshold": 30.0,  # m/s magnitude (merged, Step 2)
             "max_cyber_physical_age": 5.0,       # s freshness window (merged, Step 2)
         },
@@ -719,7 +719,7 @@ _rules = [
                           "(b) position_speed >= 5 AND velocity_speed >= 1 AND "
                           "|pos_speed - vel_speed| > 10; or "
                           "(c) baro_alt present AND |gps_alt - baro_alt| > 300; or "
-                          "(d) dt in (0,5] AND imu_magnitude > 50; or "
+                          "(d) dt in (0,5] AND imu_magnitude > 80; or "
                           "(e) dt in (0,5] AND speed_total > 30.",
         reason_codes=("GPS_VEL_DISC", "GPS_BARO_DISC", "IMU_ACCEL_DISC"),
         expected_output="DetectionResult(rule_id=R009, category=NAVIGATION, "

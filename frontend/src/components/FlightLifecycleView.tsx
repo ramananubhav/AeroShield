@@ -17,6 +17,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type {
+  DVDStageStatus,
   FlightAnalysisReport,
   FlightEventRecord,
   FlightSession,
@@ -35,6 +36,7 @@ const FlightSensorPlots = lazy(() =>
 interface Props {
   flight?: FlightStateSnapshot;
   telemetry: TelemetrySnapshot | null;
+  dvdStages?: DVDStageStatus[];
   theme?: "dark" | "light";
   onNavigate?: (tab: "incidents" | "forensics" | "realtime_logs" | "attacks") => void;
   onOpenInvestigation?: (pivot: InvestigationPivot) => void;
@@ -128,7 +130,7 @@ const MiniLineChart: React.FC<{
   );
 };
 
-export const FlightLifecycleView: React.FC<Props> = ({ flight, telemetry, theme = "dark", onNavigate, onOpenInvestigation }) => {
+export const FlightLifecycleView: React.FC<Props> = ({ flight, telemetry, dvdStages, theme = "dark", onNavigate, onOpenInvestigation }) => {
   const [subTab, setSubTab] = useState<LifecycleSubTab>("operations");
   const [sessions, setSessions] = useState<FlightSession[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string>("");
@@ -137,6 +139,7 @@ export const FlightLifecycleView: React.FC<Props> = ({ flight, telemetry, theme 
   const [telemetryLoading, setTelemetryLoading] = useState<boolean>(false);
   const [logFilter, setLogFilter] = useState<string>("");
   const [showAllLogs, setShowAllLogs] = useState<boolean>(false);
+  const [stage2MismatchReady, setStage2MismatchReady] = useState<boolean>(false);
   const [showMetaEvents, setShowMetaEvents] = useState<boolean>(false);
   const [analyzingId, setAnalyzingId] = useState<string>("");
   const skipAutoLoadRef = useRef<string | null>(null);
@@ -296,6 +299,22 @@ export const FlightLifecycleView: React.FC<Props> = ({ flight, telemetry, theme 
     }
   };
 
+  const stage2ActiveInDvd = useMemo(
+    () => (dvdStages || []).some((s) => s.code.toLowerCase() === "stage2" && s.status.toLowerCase() === "active"),
+    [dvdStages]
+  );
+
+  // Debounce Stage 2 mismatch notice by 6s so normal Stage 2 arming transitions never flash it.
+  useEffect(() => {
+    const disarmedIdle = (flight?.state || "IDLE") === "IDLE" && !flight?.armed;
+    if (!stage2ActiveInDvd || !disarmedIdle) {
+      setStage2MismatchReady(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setStage2MismatchReady(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [stage2ActiveInDvd, flight?.state, flight?.armed]);
+
   const state = flight?.state || "IDLE";
   const displayStatus = flight?.display_status || "IDLE";
   const sessionActive = Boolean(flight?.session_active);
@@ -433,6 +452,49 @@ export const FlightLifecycleView: React.FC<Props> = ({ flight, telemetry, theme 
           </div>
         </div>
       </div>
+
+      {/* Mismatch notice if DVD marked Stage 2 active while FC remains disarmed (>6s sustained) */}
+      {(() => {
+        const s2Active = stage2ActiveInDvd && stage2MismatchReady;
+        const battV = telemetry?.battery?.voltage;
+        const lowBatt = typeof battV === "number" && battV > 0 && battV < 10.0;
+        if (state !== "IDLE" || flight?.armed || (!s2Active && !lowBatt)) return null;
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0 text-amber-300" />
+              <span>
+                {s2Active ? (
+                  <>
+                    DVD marked <strong>Stage 2</strong> active, but the flight controller is still{" "}
+                    <strong>disarmed (IDLE)</strong>
+                    {lowBatt ? (
+                      <>
+                        {" "}
+                        — FC battery is <strong className="font-mono">{battV.toFixed(2)} V</strong> (&lt; 10.0 V), blocking ArduCopter arming.
+                      </>
+                    ) : (
+                      " — arming timed out or did not complete."
+                    )}
+                  </>
+                ) : (
+                  <>
+                    FC battery is <strong className="font-mono">{battV?.toFixed(2)} V</strong> (&lt; 10.0 V) — ArduCopter may refuse Stage 2 arming until restored.
+                  </>
+                )}
+              </span>
+            </div>
+            {onNavigate && (
+              <button
+                onClick={() => onNavigate("attacks")}
+                className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/25"
+              >
+                Open Restore Drone State
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Sub-navigation tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">

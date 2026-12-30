@@ -2205,6 +2205,7 @@ class IDSService:
 
         result = {
             "ports": dvd_ports,
+            "stages": self._fetch_dvd_stages(config.dvd.get("simulator_url", "http://127.0.0.1:8000")),
             "simulator_url": config.dvd.get("simulator_url", "http://127.0.0.1:8000"),
             "companion_url": config.dvd.get("companion_url", "http://127.0.0.1:3000"),
             "active_ids_source": self.connection_string,
@@ -2212,6 +2213,32 @@ class IDSService:
         }
         self._dvd_status_cache = (now, result)
         return result
+
+    @staticmethod
+    def _fetch_dvd_stages(sim_url: str) -> List[dict]:
+        """Read authoritative stage statuses from DVD Simulator HTML (window.__STAGES__)."""
+        import json as _json
+        import re as _re
+        import httpx
+
+        url = f"{(sim_url or 'http://127.0.0.1:8000').rstrip('/')}/"
+        try:
+            resp = httpx.get(url, timeout=1.5)
+            if resp.status_code != 200:
+                return []
+            m = _re.search(r"window\.__STAGES__\s*=\s*(\[[\s\S]*?\]);", resp.text)
+            if not m:
+                return []
+            raw = _json.loads(m.group(1))
+            if not isinstance(raw, list):
+                return []
+            return [
+                {"code": str(s.get("code", "")).lower(), "status": str(s.get("status", "Disabled")).lower()}
+                for s in raw
+                if isinstance(s, dict) and s.get("code")
+            ]
+        except Exception:
+            return []
 
     def _open_fc_link(self, target_tcp: str, source_system: int = 255):
         """Connect to DVD ArduCopter SITL (1:1), skipping companion/GCS heartbeats."""
@@ -2271,6 +2298,7 @@ class IDSService:
                     (b"SIM_GPS_GLITCH_X", 0.0),
                     (b"SIM_GPS_GLITCH_Y", 0.0),
                     (b"FENCE_ENABLE", 0.0),
+                    (b"RTL_ALT", 1500.0),
                 ]
                 for pname, val in defaults:
                     master.mav.param_set_send(1, 1, pname, val, mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
@@ -2279,6 +2307,11 @@ class IDSService:
             master.close()
         except Exception:
             pass
+
+    def reset_vehicle_baselines(self) -> None:
+        """Clear ephemeral detector clock, GPS lock, and phase baselines on SITL reset/boot."""
+        with self._lock:
+            self.engine.reset_vehicle_baselines()
 
     def trigger_dvd_action(self, action: str) -> dict:
         """Proxy a lifecycle/stage, fault reset, or QGC launch action to DVD Simulator Console."""
@@ -2296,17 +2329,52 @@ class IDSService:
 
         if act == "reset":
             self._restore_sitl_faults()
+        elif act == "stage1":
+            # Clear prior boot clock/GPS lock before SITL boots to prevent cross-boot R010/R011 races.
+            self.reset_vehicle_baselines()
 
         sim_url = config.dvd.get("simulator_url", "http://127.0.0.1:8000").rstrip("/")
         try:
             resp = httpx.post(f"{sim_url}/{act}", timeout=45.0)
+            self._dvd_status_cache = None
+            if act == "reset" and resp.status_code < 400:
+                import subprocess as _sp
+                try:
+                    _sp.run(
+                        ["docker", "exec", "flight-controller", "rm", "-f", "/ardupilot/eeprom.bin"],
+                        capture_output=True,
+                        timeout=5,
+                        check=False,
+                    )
+                except Exception:
+                    pass
+                self.reset_vehicle_baselines()
+                fl = getattr(self, "flight_lifecycle", None)
+                if fl is not None:
+                    fl.reset_from_simulator("DVD simulator reset by operator.")
             if act == "stage1" and resp.status_code < 400:
+                from src.api.dvd_proxy import _reset_stale_stages_after_stage1
+                _reset_stale_stages_after_stage1()
                 self.wire_dvd_telemetry()
                 if self.mavproxy_tap is not None:
                     try:
                         self.mavproxy_tap.start(launch_container_mavproxy=False)
                     except Exception:
                         pass
+            if act == "stage2" and resp.status_code < 400:
+                from src.api.dvd_proxy import _probe_fc_armed_tcp, _revert_dvd_stage2
+                armed_ok = bool((self.telemetry or {}).get("armed")) or self.flight_lifecycle.is_session_active()
+                if not armed_ok:
+                    armed_ok = _probe_fc_armed_tcp(timeout_s=2.5)
+                if not armed_ok:
+                    _revert_dvd_stage2()
+                    self._dvd_status_cache = None
+                    return {
+                        "status": "error",
+                        "action": act,
+                        "http_status": 409,
+                        "detail": "Stage 2 did not arm the drone (check battery / PreArm). Restore Drone State or Reset Simulator, then retry Stage 1 -> Stage 2.",
+                    }
             return {
                 "status": "ok" if resp.status_code < 400 else "error",
                 "action": act,

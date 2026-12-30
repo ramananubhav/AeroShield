@@ -173,11 +173,11 @@ def _build_attack_cases() -> List[Tuple[str, str, str, Callable[[], List[UAVEven
         UAVEvent(timestamp=ts, system_id=255, component_id=190, message_type="SET_MODE", event_type="COMMAND", command={"command": 176}, source="eval")
     ])))
 
-    # R005 — Message flood (1 burst >100 Hz)
-    cases.append(("R005-V1", "R005", "ATTITUDE DoS flood (130 msgs in 0.5s)", _wrap(lambda ts, b: [
-        UAVEvent(timestamp=ts + i * 0.004, system_id=1, component_id=1, message_type="ATTITUDE", event_type="ATTITUDE",
+    # R005 — Message flood (1 burst >180 Hz)
+    cases.append(("R005-V1", "R005", "ATTITUDE DoS flood (220 msgs in 0.5s)", _wrap(lambda ts, b: [
+        UAVEvent(timestamp=ts + i * 0.0022, system_id=1, component_id=1, message_type="ATTITUDE", event_type="ATTITUDE",
                  attitude={"roll": 0.01, "pitch": 0.01, "yaw": 0.0, "rollspeed": 0.01, "pitchspeed": 0.01, "yawspeed": 0.01}, source="eval")
-        for i in range(130)
+        for i in range(220)
     ])))
 
     # R006 — Suspicious mode changes (2 variants)

@@ -16,7 +16,7 @@ class Thresholds:
     gps_imu_threshold: float = 50.0      # m/s^2 difference
     gps_velocity_threshold: float = 30.0  # m/s difference
     min_battery_voltage: float = 10.0    # volts
-    max_message_rate: float = 100.0      # Hz
+    max_message_rate: float = 180.0      # Hz
     
     # Phase-specific overrides
     phase_thresholds: Dict[str, Dict[str, float]] = field(default_factory=lambda: {

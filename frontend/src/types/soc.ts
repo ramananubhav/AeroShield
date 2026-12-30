@@ -215,8 +215,14 @@ export interface DVDPortSpec {
   reachable: boolean;
 }
 
+export interface DVDStageStatus {
+  code: string;
+  status: string;
+}
+
 export interface DVDStatusPayload {
   ports: DVDPortSpec[];
+  stages?: DVDStageStatus[];
   simulator_url: string;
   companion_url: string;
   active_ids_source?: string | null;

@@ -1,0 +1,16 @@
+\NFSUAddToTOC{Abstract}
+{\centering
+	\par
+	\large \textbf{\underline{ABSTRACT}} \par
+}\vspace{0.7cm}
+
+\onehalfspacing
+\noindent Small Unmanned Aerial Vehicles (UAVs) rely on MAVLink, a lightweight protocol that usually runs without encryption or authentication, and on tight feedback loops between sensors and flight controllers. That combination leaves them open to spoofing, injected commands, modified parameters, denial of service, and weak post-flight evidence. This report describes \textbf{AeroShield}, a platform for UAV vulnerability assessment, intrusion detection, and digital forensics tested against \textbf{Damn Vulnerable Drone (DVD)}, a containerized ArduCopter SITL environment on an isolated Docker bridge (\texttt{10.13.0.0/24}).
+
+\noindent AeroShield stays completely off the control path. An \texttt{AF\_PACKET} sidecar applies a classic BPF filter on the bridge, keeps kernel arrival timestamps via \texttt{SO\_TIMESTAMP}, and streams packets to \texttt{tshark} for MAVLink dissection. A Flight Lifecycle Manager suppresses routine unarmed idle telemetry from flight logs and plots while keeping fourteen rule-based detectors (\texttt{R001}--\texttt{R014}) active even when the drone is on the ground. Those rules cover basic sanity bounds (L0), communication checks (L1), sensor consistency (L2), and mission or control tampering (L3), with justified links to MITRE ATT\&CK for ICS. Alerts feed Risk Fusion v2.0 (with burst deduplication and cross-category correlation), persistent incidents, read-only CVSS v3.1 scanning with a four-part security posture score, and a SHA-256 hash-chained evidence vault signed with a local HMAC-SHA256 key.
+
+\noindent On a synthetic multi-variant evaluation set (Dataset~A: 3 benign flights, 25 attack variants), AeroShield reached \textbf{89.3\% precision}, \textbf{100.0\% recall}, \textbf{94.3\% F1-score}, and \textbf{7.1\% FPR}, with a median processing time of 2.258~ms per event. Live benign DVD traffic (Dataset~B: 406 events; post-fix Stage~1 check: 2,479 packets and 261 events) produced \textbf{0 false-positive alerts}, and all 5,096 stored forensic records passed verification. The report covers the background, 47-paper literature review, design, live dashboard walkthrough, test results, limitations, and planned improvements.
+\singlespacing
+
+\vspace{0.8cm}
+\noindent\textbf{Keywords:} UAV Security, MAVLink, Intrusion Detection System, Damn Vulnerable Drone, Digital Forensics, Cyber-Physical Systems, Risk Fusion, CVSS v3.1, MITRE ATT\&CK for ICS, Chain of Custody.

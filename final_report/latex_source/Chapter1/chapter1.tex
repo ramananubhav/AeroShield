@@ -1,0 +1,47 @@
+\chapter{Introduction}
+
+\section{Background and Context}
+Unmanned Aerial Vehicles (UAVs) are no longer just hobby aircraft flown by hand. Teams use them for infrastructure inspection, agriculture, disaster response, delivery, and public safety~\cite{nassi2021sok,mekdad2023survey}. Under the hood, a typical autopilot drone connects sensors (IMU, barometer, GNSS), a flight controller running ArduPilot or PX4, a Linux companion computer for middleware and video, a ground control station (GCS) such as QGroundControl or MAVProxy, and radio or UDP links carrying Micro Air Vehicle Link (MAVLink) messages~\cite{altawy2016civilian,koubaa2019mavlink,sathaye2022gps}.
+
+Because flight stability depends on those cyber inputs, a spoofed packet or bad parameter can become a physical crash quickly~\cite{altawy2016civilian,hassija2021secure,cardenas2011attacks}. Prior surveys document the same recurring gaps: MAVLink runs in plaintext without mandatory authentication~\cite{koubaa2019mavlink,kwon2018mavlink,allouch2019mavsec}, civilian GNSS receivers accept unauthenticated RF signals~\cite{tippenhauer2011gps,sathaye2022gps}, autopilot firmware ships parameter validation bugs~\cite{kim2019rvfuzzer,kim2021pgfuzz}, and post-incident analysis gets scattered across incompatible log formats~\cite{horsman2016forensics,clark2017drop,sihag2023cyber4drone}.
+
+\section{Problem Statement}
+Good work already exists inside individual UAV security topics, yet analysts still lack a single passive, explainable tool that ties detection to forensics inside a realistic vulnerable drone lab. Four gaps stood out during this project:
+
+\begin{enumerate}
+    \item \textbf{Unauthenticated control links and exposed services.} Default MAVLink setups send commands, telemetry, and parameters in plaintext without origin checks~\cite{koubaa2019mavlink,kwon2018mavlink,allouch2019mavsec}. Companion computers often leave HTTP panels, SSH, and RTSP streams open alongside the flight link, widening the attack surface~\cite{mekdad2023survey,yaacoub2020security,sharma2018iiot}.
+    \item \textbf{Blind spots between network and physical data.} Packet inspection alone misses readings that look valid on the wire but disagree with physics, such as gradual GPS spoofing or acoustic MEMS interference~\cite{giraldo2018physics,quinonez2020savior,sathaye2022gps,son2015rocking,trippel2017walnut}. Black-box ML detectors can score well on closed datasets, yet they often produce false alarms and give analysts little explanation for why an alert fired~\cite{moustafa2023xids,sommer2010outside,quinonez2020savior}.
+    \item \textbf{Noisy idle telemetry and flat alert queues.} Logging every heartbeat while a drone sits disarmed on the ground fills charts with idle noise. Turning monitoring off during idle creates the opposite problem: pre-flight tampering and rogue nodes go unnoticed. Without deduplication and correlation, a single packet flood also buries the analyst in duplicate alerts~\cite{debar2001aggregation,ning2002correlation}.
+    \item \textbf{Broken traceability from vulnerability to evidence.} Many academic prototypes stop at raising an alert or parsing offline logs. They rarely connect CVSS-scored vulnerabilities, live wire captures, incident timelines across a flight, and hash-chained evidence records with custody tracking~\cite{jain2017framework,bouafif2018drone,sihag2023cyber4drone,mell2006cvss,alexander2020mitreics}.
+\end{enumerate}
+
+\section{Motivation}
+This work takes an operational angle instead of training another deep-learning model on synthetic traffic~\cite{sommer2010outside} or patching flight-controller firmware with custom cryptography~\cite{allouch2019mavsec}. \textbf{Damn Vulnerable Drone (DVD)} already gives researchers an open, containerized ArduCopter SITL environment with realistic misconfigurations across four nodes: simulator, flight controller, companion computer, and GCS~\cite{yamin2020cyberranges}. Watching DVD passively from the outside lets us test real attacks against unmodified autopilot code without risking physical hardware.
+
+\section{Aim and Objectives}
+The aim of \textbf{AeroShield} is to build and test an integrated platform for UAV vulnerability assessment, intrusion detection, and digital forensics around the interfaces DVD actually exposes. The work breaks down into six objectives:
+
+\begin{enumerate}
+    \item Sniff DVD's isolated Docker bridge (\texttt{br-e00354803e88}, \texttt{10.13.0.0/24}) passively with an \texttt{AF\_PACKET} sidecar, classic BPF filtering, and \texttt{tshark}, keeping kernel wire timestamps via \texttt{SO\_TIMESTAMP} and never sitting inline in the flight loop.
+    \item Drive flight sessions from confirmed flight-controller heartbeats and mode changes (\texttt{IDLE} $\rightarrow$ \texttt{ARMED} $\rightarrow$ \texttt{TAKING\_OFF} $\rightarrow$ \texttt{AIRBORNE} $\rightarrow$ \texttt{AUTOPILOT} $\rightarrow$ \texttt{RETURNING\_HOME} $\rightarrow$ \texttt{LANDING} $\rightarrow$ \texttt{COMPLETED}), suppressing routine idle data from flight plots while leaving security detection on during \texttt{IDLE}.
+    \item Run and calibrate fourteen deterministic rules (\texttt{R001}--\texttt{R014}) across sanity checks (L0), communication anomalies (L1), sensor consistency (L2), and mission or control tampering (L3), mapped to MITRE ATT\&CK for ICS only where the mapping fits~\cite{mitchell2014bruids,sedjelmaci2018hierarchical,alexander2020mitreics}.
+    \item Score risk with Risk Fusion v2.0 (confidence, severity, asset criticality, burst deduplication, and cross-category correlation)~\cite{debar2001aggregation,ning2002correlation}, alongside read-only CVSS v3.1 scanning and a four-part security posture score~\cite{mell2006cvss,sharma2018iiot}.
+    \item Store evidence in SQLite (WAL mode) and read-only (\texttt{0444}) vault files with SHA-256 digests, hash chaining, local HMAC-SHA256 signatures, append-only custody logs, PDF reports, and ZIP case bundles, stating clearly what local keyfiles can and cannot protect against~\cite{horsman2016forensics,jain2017framework,bouafif2018drone,sihag2023cyber4drone}.
+    \item Keep synthetic multi-variant testing (Dataset~A) separate from live benign DVD wire baselines (Dataset~B), reporting per-rule precision, recall, F1, false-positive rate (FPR), latency, and real calibration findings honestly~\cite{sommer2010outside,keipour2021alfa,le2024rflymad}.
+\end{enumerate}
+
+\section{Research Contributions}
+AeroShield's main contribution is putting the pieces together in a working, measurable lab platform: passive wire monitoring, lifecycle-aware telemetry gating, explainable rules, risk fusion, incident tracking, and hash-chained forensic evidence all tied to one isolated vulnerable-drone environment. Specifically, the project contributes:
+
+\begin{itemize}
+    \item A passive capture pipeline (\texttt{AF\_PACKET}, cBPF, \texttt{tshark}, and \texttt{mavlink\_2\_common.lua}) that deduplicates multicast replicas, drops redundant \texttt{TCP:5760} telemetry mirrors, handles Stage~1 MAVFTP handshakes, and labels legitimate GCS uplinks so normal traffic does not flood the IDS.
+    \item A session correlation model that attaches active flight logs, full-duration Plotly sensor plots, alerts, and evidence to a unique \texttt{flight\_session\_id}, while keeping alerts raised during ground idle under \texttt{session\_id = NULL}.
+    \item A five-stage investigation workflow linking raw network frames, triggered alerts, risk breakdowns, correlated incidents, and SHA-256 evidence records, with one-click PDF and ZIP exports.
+    \item An honest evaluation and calibration record that publishes per-rule Dataset~A numbers (including \texttt{R006}'s three synthetic false positives) alongside live benign fixes for \texttt{R004}, \texttt{R005}, \texttt{R009}, \texttt{R010}, \texttt{R011}, and MAVFTP (\texttt{msgid=110}).
+\end{itemize}
+
+\section{Scope and Boundaries}
+All tests ran inside an authorized, host-isolated Docker lab on \texttt{10.13.0.0/24}. This report does not test live RF jamming, GNSS multipath, acoustic MEMS attacks~\cite{son2015rocking,trippel2017walnut}, outdoor wind gusts~\cite{quinonez2020savior,kim2019rvfuzzer}, automated flight-recovery controllers~\cite{dash2021pidpiper}, or inline firmware encryption~\cite{allouch2019mavsec}. PX4 support, multi-drone fleets, and external KMS/HSM/WORM storage are left for future work.
+
+\section{Organization of the Report}
+Chapter~2 reviews 47 papers across eight areas, reproduces 14 figures from six open-access PDFs, and compares prior work in a gap matrix. Chapter~3 covers the technical background, DVD bridge topology, lifecycle state machine, rules \texttt{R001}--\texttt{R014}, Risk Fusion v2.0, posture scoring, and forensic chain design. Chapter~4 walks through the live platform with dashboard screenshots. Chapter~5 reports test results, benign-operation calibrations, and Dataset~A versus Dataset~B accuracy through commit \texttt{6519622}. Chapter~6 lists the conclusions, limitations, and next steps.

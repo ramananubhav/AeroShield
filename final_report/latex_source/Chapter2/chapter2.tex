@@ -1,0 +1,192 @@
+\chapter{Literature Review}
+
+This chapter reviews 47 peer-reviewed papers and technical specifications across UAV security, MAVLink cryptography, intrusion detection, autopilot fuzzing, GNSS and sensor attacks, digital forensics, alert correlation, and UAV cyber ranges. Six open-access papers were read directly for detailed figures and measurements~\cite{allouch2019mavsec,quinonez2020savior,kim2019rvfuzzer,sathaye2022gps,keipour2021alfa,le2024rflymad}.
+
+\section{UAV and Internet of Drones Security Surveys}
+Earlier surveys treat civilian UAVs as multi-layered cyber-physical systems exposed across hardware, firmware, sensors, wireless links, ground stations, and web panels~\cite{nassi2021sok,mekdad2023survey,yaacoub2020security,altawy2016civilian}. AlTawy and Youssef~\cite{altawy2016civilian} pointed out that drone security and flight safety cannot be separated: losing confidentiality compromises a mission, while losing integrity or availability puts the aircraft and people below at risk. Yaacoub et al.~\cite{yaacoub2020security} tied attack categories to specific defenses, the same pattern AeroShield uses when writing mitigation advice for each vulnerability finding.
+
+Nassi et al.~\cite{nassi2021sok} organized commercial drone security in a systematization of knowledge (SoK) paper and noted how many defenses skip realistic threat models or standard evaluation. Hassija et al.~\cite{hassija2021secure} focused on strict latency limits on drone links, which argues against putting heavy security proxies inline on the control path. Mekdad et al.~\cite{mekdad2023survey} grouped threats across hardware, software, sensor, and network layers for UAV and Internet of Drones (IoD) systems, matching how AeroShield organizes vulnerability findings.
+
+\section{MAVLink Protocol Security and Cryptographic Defenses}
+MAVLink is the standard telemetry and command protocol used by ArduPilot and PX4 autopilots~\cite{koubaa2019mavlink}. Koub\^aa et al.~\cite{koubaa2019mavlink} documented MAVLink's message layout and framing, which backs AeroShield's \texttt{tshark} Lua dissector. Kwon et al.~\cite{kwon2018mavlink} then showed empirically that default MAVLink links allow eavesdropping, command injection, and mission disruption.
+
+In \emph{MAVSec}, Allouch et al.~\cite{allouch2019mavsec} examined that trust gap and tested symmetric encryption directly inside ArduPilot and QGroundControl. Figure~\ref{fig:mavsec_comm} shows the link between the autopilot and GCS. Figure~\ref{fig:mavsec_frame} shows the MAVLink~2.0 frame layout (11 to 297 bytes, with an optional 13-byte signature) alongside CIA threats and countermeasures. The built-in CRC catches transmission bit errors, not forged packets from an attacker.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.78\textwidth]{figures/papers/mavsec_fig1_comm.png}
+    \caption{Bidirectional MAVLink communication link between UAV (ArduPilot) and GCS (QGroundControl). Source: Allouch et al.~\cite{allouch2019mavsec}, IEEE IWCMC 2019, Fig.~1 (arXiv:1905.00265).}
+    \label{fig:mavsec_comm}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{figures/papers/mavsec_fig2_table1.png}
+    \caption{MAVLink 2.0 packet structure (top) and CIA security threats with countermeasures (bottom). Source: Allouch et al.~\cite{allouch2019mavsec}, IEEE IWCMC 2019, Fig.~2 and Table~I (arXiv:1905.00265).}
+    \label{fig:mavsec_frame}
+\end{figure}
+
+Allouch et al. tested \texttt{AES-CTR}, \texttt{AES-CBC}, \texttt{RC4}, and \texttt{ChaCha20} on ArduPilot v3 SITL over UDP port \texttt{14550}. Figures~\ref{fig:mavsec_pkts} and~\ref{fig:mavsec_perf} plot their results: \texttt{ChaCha20} stayed closest to plaintext packet throughput because its ARX operations avoid S-box lookups, while \texttt{RC4} used more memory and CPU~\cite{allouch2019mavsec}. (In the original paper, the memory y-axis reflects reported aggregate VM/system memory rather than MAVLink heap overhead alone, so it should only be read as a relative comparison.)
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.82\textwidth]{figures/papers/mavsec_fig3_packets.png}
+    \caption{Transmitted packet counts over 10--240~s comparing unsecured MAVLink against four MAVSec ciphers. Source: Allouch et al.~\cite{allouch2019mavsec}, Fig.~3 (arXiv:1905.00265).}
+    \label{fig:mavsec_pkts}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.82\textwidth]{figures/papers/mavsec_fig45_mem_cpu.png}
+    \caption{Memory consumption (top) and CPU utilization (bottom) across unsecured MAVLink and four ciphers. Source: Allouch et al.~\cite{allouch2019mavsec}, Figs.~4--5 (arXiv:1905.00265).}
+    \label{fig:mavsec_perf}
+\end{figure}
+
+Later studies proposed symmetric AEAD~\cite{tufekci2024aead}, lightweight testbed ciphers~\cite{dixit2025cipher}, and IoD authentication schemes~\cite{wazid2019iod}. Inline cryptography helps against eavesdroppers and unauthenticated outsiders, but it requires modifying both the autopilot and GCS. It also does nothing to stop a compromised authenticated peer or physical sensor spoofing. Passive monitoring fills a different gap.
+
+\section{Rule-Based, Hierarchical, and Explainable UAV IDS}
+Choudhary et al.~\cite{choudhary2018ids} compared signature, anomaly, and specification approaches for UAV networks, pointing out the trade-offs between onboard agents, GCS monitors, and false-positive overhead. Two earlier papers directly influenced AeroShield. Mitchell and Chen~\cite{mitchell2014bruids} built behavior-rule intrusion detection for UAVs that stayed deterministic and readable without needing large labeled attack sets. Sedjelmaci et al.~\cite{sedjelmaci2018hierarchical} split detection across hierarchical tiers, the same idea behind AeroShield's L0 to L3 levels.
+
+Machine-learning studies cover novelty detection on sensor logs~\cite{whelan2020novelty}, deep-learning log analysis in \emph{DronLomaly}~\cite{shar2022dronlomaly}, and combined cyber-physical classifiers~\cite{hassler2023cpids}. Still, Sommer and Paxson~\cite{sommer2010outside} showed why network intrusion detection breaks typical ML assumptions: benign traffic changes constantly, false alarms carry a high cost, and model outputs rarely tell an analyst what actually went wrong. Moustafa et al.~\cite{moustafa2023xids} argued for explainable IoT intrusion detection for the same reason. AeroShield follows that guidance by using readable rules, explicit reason codes, and raw packet links.
+
+\section{Physics-Based Detection and Control Invariants}
+Physics-based detectors check whether sensor values obey mechanics and control laws~\cite{cardenas2011attacks,urbina2016limiting,giraldo2018physics}. C\'ardenas et al.~\cite{cardenas2011attacks} linked risk assessment, physical detection, and response in process control systems. Urbina et al.~\cite{urbina2016limiting} showed that stateful residual detectors catch stealthy attacks that slip past stateless thresholds, and Giraldo et al.~\cite{giraldo2018physics} surveyed the field across CPS domains.
+
+Choi et al.~\cite{choi2018ci} derived linear time-window (LTW) control invariants for robotic vehicles. In \emph{SAVIOR}, Quinonez et al.~\cite{quinonez2020savior} showed why linear models fall short on agile quadcopters: 12 coupled nonlinear differential equations govern position, velocity, angles, and angular rates, giving attackers room to craft stealthy bias injections that evade LTW checks. Figure~\ref{fig:savior_arch} shows SAVIOR's offline system identification paired with an online EKF predictor and CUSUM detector.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.88\textwidth]{figures/papers/savior_fig2_arch.png}
+    \caption{SAVIOR architecture combining offline system identification with online EKF prediction and CUSUM detection. Source: Quinonez et al.~\cite{quinonez2020savior}, 29th USENIX Security 2020, Fig.~2.}
+    \label{fig:savior_arch}
+\end{figure}
+
+In Figures~\ref{fig:savior_roc} and~\ref{fig:savior_stealthy}, SAVIOR's nonlinear controller invariant (NLC) reached detection probability near 1.0 below 2\% FPR, while LTW needed roughly 40\% FPR to match that recall. Against a stealthy gyroscope bias started at $t = 40$~s, NLC alarmed in under 0.1~s while LTW stayed silent~\cite{quinonez2020savior}. Two caveats matter for AeroShield: SAVIOR modified 6 PX4 files (920 LOC, +1.43\% firmware size), and Dryden wind gusts caused false alarms. That shows both the friction of patching autopilot code and why lab-only FPR figures should not be overstated.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.86\textwidth]{figures/papers/savior_fig15_roc.png}
+    \caption{Time-to-detect (left) and ROC curve comparison (right) between LTW and SAVIOR NLC on gyroscope bias attacks. Source: Quinonez et al.~\cite{quinonez2020savior}, Fig.~15.}
+    \label{fig:savior_roc}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.80\textwidth]{figures/papers/savior_fig17_stealthy.png}
+    \caption{Stealthy gyroscope attack injected at $t=40$~s: LTW remains below threshold while NLC alarms in under 0.1~s. Source: Quinonez et al.~\cite{quinonez2020savior}, Fig.~17.}
+    \label{fig:savior_stealthy}
+\end{figure}
+
+\section{Autopilot Input Validation and Fuzzing}
+Autopilot parameters can destabilize a drone even when values stay inside vendor-allowed bounds. Kim et al.~\cite{kim2019rvfuzzer} built \emph{RVFuzzer} (Figure~\ref{fig:rvfuzzer_arch}), a control-guided fuzzing loop that found 89 input validation bugs (87 zero-day) in ArduPilot and PX4. Figures~\ref{fig:rvfuzzer_invalid} and~\ref{fig:rvfuzzer_wind} plot how much of each permitted range caused instability under 1D mutation, multi-dimensional mutation, and wind. In ArduPilot, \texttt{ANGLE\_MAX} went from 0.00\% invalid in calm air to 13.19\% in strong wind; in PX4, \texttt{MPC\_TILTMAX\_AIR} climbed from 0.44\% to 16.78\%~\cite{kim2019rvfuzzer}.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.82\textwidth]{figures/papers/rvfuzzer_fig3_arch.png}
+    \caption{RVFuzzer control-guided testing architecture linking GCS, instability detector, input mutator, autopilot, and simulator. Source: Kim et al.~\cite{kim2019rvfuzzer}, 28th USENIX Security 2019, Fig.~3.}
+    \label{fig:rvfuzzer_arch}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.88\textwidth]{figures/papers/rvfuzzer_fig4_invalid.png}
+    \caption{Normalized invalid parameter ranges within vendor-specified bounds across ArduPilot and PX4. Source: Kim et al.~\cite{kim2019rvfuzzer}, Fig.~4.}
+    \label{fig:rvfuzzer_invalid}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.86\textwidth]{figures/papers/rvfuzzer_fig5_wind.png}
+    \caption{Effect of wind conditions (N: No wind, M: Medium, S: Strong) on invalid control parameter ranges. Source: Kim et al.~\cite{kim2019rvfuzzer}, Fig.~5.}
+    \label{fig:rvfuzzer_wind}
+\end{figure}
+
+\emph{PGFuzz}~\cite{kim2021pgfuzz} extended this line of work to policy-guided fuzzing in ArduPilot SITL, and \emph{PID-Piper}~\cite{dash2021pidpiper} explored automatic control recovery after physical attacks. Together they justify AeroShield's L3 checks for configuration commands (\texttt{R008}) and critical parameter edits (\texttt{R014}).
+
+\section{GPS/GNSS Spoofing and Physical Sensor Attacks}
+Civilian GNSS transmits unauthenticated L1 signals around $-127.5$~dBm, leaving receivers open to overshadowing and gradual takeover~\cite{tippenhauer2011gps,sathaye2022gps}. Kerns et al.~\cite{kerns2014gps} captured an autonomous UAV in flight using spoofed GPS. On the defense side, \emph{Crowd-GPS-Sec}~\cite{jansen2018crowd} cross-checked airborne position reports from multiple receivers.
+
+Sathaye et al.~\cite{sathaye2022gps} tested modern GPS takeover attacks against commercial and simulated drones. Figure~\ref{fig:sathaye_fc} diagrams the flight-controller blocks involved, and Figure~\ref{fig:sathaye_chamber} shows their $15.24\,\text{m} \times 15.24\,\text{m}$ anechoic chamber. Table~\ref{tab:sathaye_results} lists the outcome: every testable model could be taken over via GPS, and none of the commercial DJI or Autel aircraft triggered an EKF failsafe. Only simulated ArduCopter (3DR IRIS) did.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.82\textwidth]{figures/papers/sathaye_fig1_fc.png}
+    \caption{Generic UAV flight-controller architecture showing sensor fusion, position/attitude control, actuators, recorder, and GCS link. Source: Sathaye et al.~\cite{sathaye2022gps}, 31st USENIX Security 2022, Fig.~1.}
+    \label{fig:sathaye_fc}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.80\textwidth]{figures/papers/sathaye_fig3_chamber.png}
+    \caption{Experimental anechoic chamber setup with motion capture, USRP SDR, external RF amplifier, and GPS antenna. Source: Sathaye et al.~\cite{sathaye2022gps}, Fig.~3.}
+    \label{fig:sathaye_chamber}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\caption{GPS Spoofing Takeover Outcomes Reported by Sathaye et al.~\cite{sathaye2022gps} (Table~1).}
+\label{tab:sathaye_results}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{UAV Model} & \textbf{GPS Takeover} & \textbf{Forced Landing (NFZ)} & \textbf{EKF Failsafe} \\
+\midrule
+DJI Mavic Mini & Unable to test & $\checkmark$ & $\times$ \\
+DJI Mavic Air 2 & Unable to test & $\checkmark$ & $\times$ \\
+DJI Mavic Pro & $\checkmark$ & $\checkmark$ & $\times$ \\
+DJI Mavic 2 Pro & $\checkmark$ & $\checkmark$ & $\times$ \\
+Autel Evo II & $\checkmark$ & $\times$ & $\times$ \\
+3DR IRIS (ArduCopter sim) & $\checkmark$ & $\times$ & $\checkmark$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Acoustic attacks show why even inertial sensors cannot be trusted blindly. Son et al.~\cite{son2015rocking} knocked MEMS gyroscopes off balance with resonant sound, and \emph{WALNUT}~\cite{trippel2017walnut} forged MEMS accelerometer outputs acoustically. Those results motivate AeroShield's cross-modal check (\texttt{R009}) and also explain why an IMU anomaly alone does not prove RF spoofing over a hardware fault.
+
+\section{Digital Forensics, Alert Correlation, CVSS, and Cyber Ranges}
+Horsman~\cite{horsman2016forensics} laid out the acquisition and preservation hurdles of consumer UAV forensics, which pushed AeroShield toward read-only vault copies. Clark et al.~\cite{clark2017drop} built \emph{DROP} to parse DJI Phantom III flight logs openly. Jain et al.~\cite{jain2017framework} paired sensor identification with cryptographic verification, Bouafif et al.~\cite{bouafif2018drone} examined custody and anti-forensics risks, and \emph{Cyber4Drone}~\cite{sihag2023cyber4drone} surveyed drone security and forensics together.
+
+For alert management, Debar and Wespi~\cite{debar2001aggregation} introduced alert aggregation and deduplication (used in Risk Fusion v2.0), and Ning et al.~\cite{ning2002correlation} linked discrete alerts into attack scenarios. Mell et al.~\cite{mell2006cvss} standardized CVSS scoring, Sharma et al.~\cite{sharma2018iiot} combined behavior checks with drone IIoT vulnerability assessment, and Alexander et al.~\cite{alexander2020mitreics} published MITRE ATT\&CK for ICS.
+
+For testbeds, Yamin et al.~\cite{yamin2020cyberranges} defined isolation and repeatability expectations for cyber ranges, which containerized DVD meets locally. Three public datasets provide useful context: \textbf{ALFA}~\cite{keipour2021alfa} (47 real fixed-wing flights, Figure~\ref{fig:alfa_uav}), \textbf{RflyMAD}~\cite{le2024rflymad} (5,629 multicopter SIL, HIL, and real cases, Figure~\ref{fig:rflymad_pipe}), and \textbf{UAV-NIDD}~\cite{hadi2025uavnidd} (a dynamic UAV network IDS dataset).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.72\textwidth]{figures/papers/alfa_fig1_uav.png}
+    \caption{Instrumented Carbon-Z T-28 UAV platform used in the ALFA fault/anomaly dataset. Source: Keipour et al.~\cite{keipour2021alfa}, IJRR 2021, Fig.~1 (arXiv:1907.06268).}
+    \label{fig:alfa_uav}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.86\textwidth]{figures/papers/rflymad_fig2_sil_hil.png}
+    \caption{SIL (top) and HIL (bottom) simulation data-collection pipelines in RflyMAD. Source: Le et al.~\cite{le2024rflymad}, IJRR 2024, Fig.~2 (arXiv:2311.11340).}
+    \label{fig:rflymad_pipe}
+\end{figure}
+
+\section{Comparative Research Gap Matrix}
+Table~\ref{tab:gap_matrix} compares representative studies across seven capabilities needed in a working UAV SOC platform. Most prior projects solve one piece well, leaving a clear gap in combining passive wire capture, lifecycle gating, vulnerability scoring, correlation, and verifiable custody in one lab stack.
+
+\begin{table}[H]
+\centering
+\scriptsize
+\caption{Feature-Level Gap Matrix Comparing Representative Literature Against AeroShield.}
+\label{tab:gap_matrix}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+\textbf{Study / Platform} & \textbf{Passive Tap} & \textbf{L0--L3 IDS} & \textbf{Idle Gate} & \textbf{Risk Fusion} & \textbf{CVSS/ICS} & \textbf{Custody} & \textbf{Vuln. Lab} \\
+\midrule
+MAVSec~\cite{allouch2019mavsec} & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & Partial \\
+Mitchell \& Chen~\cite{mitchell2014bruids} & Partial & $\checkmark$ & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ \\
+Sedjelmaci et al.~\cite{sedjelmaci2018hierarchical} & Partial & $\checkmark$ & $\times$ & Partial & $\times$ & $\times$ & $\times$ \\
+SAVIOR~\cite{quinonez2020savior} & $\times$ & $\checkmark$ & $\times$ & $\times$ & $\times$ & $\times$ & Partial \\
+RVFuzzer/PGFuzz~\cite{kim2019rvfuzzer,kim2021pgfuzz} & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\checkmark$ \\
+Sathaye et al.~\cite{sathaye2022gps} & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\checkmark$ \\
+DROP / Jain et al.~\cite{clark2017drop,jain2017framework} & Offline & $\times$ & $\times$ & $\times$ & $\times$ & $\checkmark$ & $\times$ \\
+ALFA / RflyMAD~\cite{keipour2021alfa,le2024rflymad} & Dataset & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\checkmark$ \\
+\textbf{AeroShield (This Work)} & $\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ \\
+\bottomrule
+\end{tabular}
+\end{table}

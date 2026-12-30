@@ -1,0 +1,112 @@
+\chapter{System Architecture and Methodology}
+
+\section{Technical Background}
+ArduCopter drives horizontal position and velocity errors through a proportional-integral-derivative (PID) control loop~\cite{sathaye2022gps}:
+\begin{equation}
+    u(t) = k_P e(t) + k_I \int_0^t e(\tau)\,d\tau + k_D \frac{de(t)}{dt},
+\end{equation}
+while an onboard Extended Kalman Filter (EKF) merges fast IMU readings with slower GPS, barometer, and compass inputs~\cite{quinonez2020savior}. Forged packets or tampered parameters break those physical or protocol relationships: jumped GPS coordinates disagree with velocity, sudden climb spikes disagree with physics, and replayed frames move \texttt{time\_boot\_ms} backward. AeroShield checks those invariants passively off the wire without touching flight-controller firmware.
+
+\section{Damn Vulnerable Drone Topology and Passive Capture}
+DVD runs four Docker containers on an isolated bridge (\texttt{br-e00354803e88}, \texttt{10.13.0.0/24}), summarized in Table~\ref{tab:dvd_ports}. Instead of polling QGroundControl or sitting inline on the MAVLink link, AeroShield starts an ephemeral \texttt{AF\_PACKET} sidecar in read-only promiscuous mode. An in-kernel classic BPF filter restricts traffic to \texttt{MAV\_CAPTURE\_PORTS} (\texttt{TCP/UDP 5760--5763, 14540, 14550--14552, 14555, 14560, 14580, 18570}). The sidecar reads kernel arrival times via \texttt{SO\_TIMESTAMP=29} and streams libpcap frames into \texttt{tshark} with \texttt{mavlink\_2\_common.lua}.
+
+\begin{table}[H]
+\centering
+\scriptsize
+\caption{Isolated DVD Lab Container and Service Port Matrix.}
+\label{tab:dvd_ports}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{0.27\textwidth}p{0.13\textwidth}p{0.28\textwidth}p{0.25\textwidth}@{}}
+\toprule
+\textbf{Container / Service} & \textbf{Address} & \textbf{Port(s)} & \textbf{Role} \\
+\midrule
+\texttt{aeroshield} (FastAPI + React) & \texttt{0.0.0.0} & \texttt{5001/TCP} & SOC UI, REST/WS API, \texttt{/dvd-proxy/*} \\
+\texttt{simulator} & \texttt{10.13.0.5} & \texttt{8000, 8080, 9002} & Stage console, Gazebo 3D, FDM \\
+\texttt{flight-controller} & \texttt{10.13.0.2} & \texttt{5762, 9003/TCP} & ArduCopter SITL flight stack \\
+\texttt{companion-computer} & \texttt{10.13.0.3} & \texttt{5760, 3000, 2223, 554, 14540, 14560} & \texttt{mavlink-routerd}, Web, SSH, RTSP \\
+\texttt{ground-control-station} & \texttt{10.13.0.4} & \texttt{14551, 14555, 45454/UDP} & MAVProxy, QGC link, Asterix \\
+\texttt{aeroshield-tshark-cap-*} & Bridge tap & \texttt{AF\_PACKET} & Read-only cBPF wire sniffer \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Inside \texttt{src/ingestion/tshark\_stream.py}, three practical safeguards keep wire capture clean and responsive. First, cross-destination UDP copies from \texttt{mavlink-routerd} within 0.15~s are deduplicated, while bursts aimed at the same destination pass straight through so \texttt{R005} still sees floods. Redundant \texttt{sysid=1} telemetry mirrored on \texttt{10.13.0.3:5760} (TCP) is also suppressed, leaving commands, parameters, missions, modes, heartbeats, and \texttt{STATUSTEXT} intact.
+
+Second, \texttt{\_parse\_epoch\_ts()} handles both Wireshark~3.x float epochs and Wireshark~4.x ISO-8601 nanosecond timestamps. During slow Docker cold boots, \texttt{\_start\_bridge\_sidecar()} waits up to 10~s for the 24-byte pcap header and terminates the sidecar before reading \texttt{stderr} non-blockingly, avoiding startup deadlocks (commit \texttt{6519622}).
+
+Third, standard GCS (\texttt{sysid=255}) traffic on message IDs \texttt{(4, 11, 20, 21, 23, 39, 40, 43, 44, 45, 47, 51, 66, 73, 75, 76, 84, 86, 110, 111)} is tagged \texttt{UPSTREAM}. Parameter downloads over \texttt{FILE\_TRANSFER\_PROTOCOL} (\texttt{msgid=110}) from \texttt{sysid} $\in \{1,255\}$ during Stage~1 boot stay visible in logs and PCAP with \texttt{event=None}, preventing false \texttt{R004} and \texttt{R005} alerts while rogue \texttt{sysid} MAVFTP packets still hit \texttt{R004}.
+
+\section{Event-Driven Flight Lifecycle Management}
+AeroShield keeps flight telemetry logging separate from security monitoring. Routine unarmed idle packets stay out of flight logs and plots (counted in \texttt{idle\_suppressed\_count}). Security rules \texttt{R001}--\texttt{R014} remain active at all times and record idle alerts with \texttt{flight\_session\_id = NULL}. A new flight session (\texttt{FLT-YYYYMMDD-HHMMSS-NNN-XXXX}) opens only when the flight controller itself sends a \texttt{HEARTBEAT} with \texttt{compid} $\in \{0,1\}$ and \texttt{armed=True}; clicking a frontend button never counts as proof of arming.
+
+Confirmed telemetry drives transitions through \texttt{IDLE}, \texttt{ARMED}, \texttt{TAKING\_OFF} ($\text{alt} \ge 0.4$~m or climb $\ge 0.45$~m/s), \texttt{AIRBORNE} ($\text{alt} \ge 1.2$~m), \texttt{AUTOPILOT} (mode \texttt{AUTO}), \texttt{RETURNING\_HOME} (\texttt{RTL} or \texttt{SMART\_RTL}), \texttt{LANDING}, \texttt{DISARMED}, and \texttt{COMPLETED}. A heartbeat timeout longer than 6~s shifts the state to \texttt{ERROR} and resumes the same session once telemetry returns. Explicit simulator resets (\texttt{POST /reset}) wipe persisted poisoned \texttt{/ardupilot/eeprom.bin}, restore default \texttt{RTL\_ALT=1500.0}, reset the lifecycle banner via \texttt{reset\_from\_simulator()}, and call \texttt{IDSEngine.\allowbreak reset\_vehicle\_baselines()} (also called ahead of \texttt{POST /stage1}). That clears stale boot-clock, GPS-lock, and burst-suppression state without deleting historical alerts or evidence. On \texttt{Stage~2}, the proxy waits up to 4.0~s for confirmed arming (with a direct TCP \texttt{HEARTBEAT} fallback), reverting \texttt{stages.db} and returning HTTP~409 if arming fails.
+
+\section{Four-Level Intrusion Detection Engine (\texttt{R001}--\texttt{R014})}
+Following Mitchell and Chen~\cite{mitchell2014bruids} and Sedjelmaci et al.~\cite{sedjelmaci2018hierarchical}, AeroShield runs four deterministic rule tiers configured in \texttt{config/default.yaml} and \texttt{src/detection/specs.py} (Table~\ref{tab:rules}). Rules without a clean MITRE ATT\&CK for ICS equivalent~\cite{alexander2020mitreics} are left \emph{Unmapped}.
+
+\begin{table}[H]
+\centering
+\scriptsize
+\caption{Canonical Four-Level Detection Rule Catalog (\texttt{R001}--\texttt{R014}) as of Commit \texttt{6519622}.}
+\label{tab:rules}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}clp{4.2cm}p{4.3cm}l@{}}
+\toprule
+\textbf{Rule} & \textbf{Lvl} & \textbf{Detection Focus} & \textbf{Calibrated Threshold / Guard} & \textbf{ATT\&CK ICS} \\
+\midrule
+\texttt{R001} & L0 & Position jump / teleport & $> 25.0$~m/s implied horizontal speed & \texttt{T0856} \\
+\texttt{R002} & L0 & Excessive velocity & $> 25.0$~m/s reported velocity & \texttt{T0856} \\
+\texttt{R003} & L0 & Excessive climb/descent & $> 10.0$~m/s vertical rate & \texttt{T0856} \\
+\texttt{R004} & L1 & Unknown system/comp ID & \texttt{sysid} $\notin \{1\}$ or \texttt{compid} $\notin \{1,191,200\}$ & \texttt{T0855} \\
+\texttt{R005} & L1 & MAVLink message flood & $> 180$~Hz burst (1~s window) & \texttt{T0814} \\
+\texttt{R006} & L3 & Suspicious mode/disarm & Abnormal flip, $>3$ rapid, mid-air disarm & \texttt{T0858} \\
+\texttt{R007} & L0 & Battery voltage anomaly & $<10.0$~V or $>16.0$~V (specific \texttt{reason\_code}) & \emph{Unmapped} \\
+\texttt{R008} & L3 & Unauthorized config cmd & \texttt{COMMAND} IDs $\{178\text{--}180, 201\text{--}211\}$ & \texttt{T0855} \\
+\texttt{R009} & L2 & GPS/IMU/baro mismatch & $>5.0$~m/s, $>300$~m baro, $>80^\circ$/s IMU & \texttt{T0856} \\
+\texttt{R010} & L1 & Clock regression / replay & Backward \texttt{time\_boot\_ms} (reset on boot) & \texttt{T0856} \\
+\texttt{R011} & L0/L2 & GPS denial / alt spoof & \texttt{fix}$<3$, \texttt{sats}$<6$ (post-lock), \texttt{alt}$>10$~km & \texttt{T0814} \\
+\texttt{R012} & L1 & Telemetry silence gap & $>1.0$~s blackout (latched wakeup) & \texttt{T0826} \\
+\texttt{R013} & L3 & Mission deviation & $>50.0$~m point-to-segment drift & \texttt{T0836} \\
+\texttt{R014} & L3 & Critical param change & \texttt{FENCE\_ENABLE}, \texttt{RTL\_ALT}, \texttt{FS\_BATT\_ENABLE} & \texttt{T0836} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Risk Fusion v2.0 and Four-Pillar Security Posture Scoring}
+To stop repeated alerts from pinning the risk gauge at 100 while still flagging multi-vector attacks~\cite{debar2001aggregation,ning2002correlation}, \texttt{RiskFusionEngine} v2.0 calculates:
+\begin{equation}
+    R(t) = \min\!\left(100,\;\; R_{\text{decayed}}(t) + \sum_{i} \left[ b_{c(i)} \cdot \alpha_i \cdot w_{s(i)} \cdot \kappa \cdot \iota_i \cdot d(r_i) \right] + \beta_{\text{corr}}(t)\right),
+\end{equation}
+where $b_{c(i)}$ is the category base score (\texttt{navigation}=95, \texttt{command}=95, \texttt{integrity}=85, \texttt{cyber\_physical}=85, \texttt{mission}=80, \texttt{communication}=70, \texttt{telemetry}=60), $\alpha_i \in [0,1]$ is rule confidence, $w_{s(i)}$ is the severity weight (\texttt{LOW}=0.65, \texttt{MEDIUM}=0.85, \texttt{HIGH}=1.0, \texttt{CRITICAL}=1.15), $\kappa$ is asset criticality, and $\iota_i$ is operational impact. Repeat triggers for the same rule inside \texttt{dedup\_window\_s = 10.0~s} decay by:
+\begin{equation}
+    d(r_i) = \frac{1}{1 + 1.6\,(r_i - 1)},
+\end{equation}
+and distinct active categories within 30.0~s add $\beta_{\text{corr}}(t) = \min(15.0,\; 5.0 \cdot \max(0, |C_{\text{active}}(t)| - 1))$. Risk bands map to \texttt{LOW [0--30]}, \texttt{ELEVATED [31--60]}, \texttt{HIGH [61--80]}, and \texttt{CRITICAL [81--100]}, with full breakdowns exposed on \texttt{GET /api/risk/explain}.
+
+Separate from live alert risk, a four-pillar \textbf{Security Posture Score} summarizes lab hardening:
+\begin{equation}
+    P_{\text{posture}} = S_{\text{vuln}}\,(\max 35) + S_{\text{surface}}\,(\max 25) + S_{\text{config}}\,(\max 20) + S_{\text{detect}}\,(\max 20).
+\end{equation}
+Live DVD scores \textbf{36.7 / 100 (Grade F)}: Vulnerability Hygiene \texttt{5.0/35.0} (6 open confirmed or potential findings), Attack Surface Exposure \texttt{1.0/25.0} (8 exposed sensitive ports), Configuration Hardening \texttt{11.0/20.0} (\texttt{FENCE\_ENABLE=0} and optional local auth), and Detection \& Forensics Readiness \texttt{19.7/20.0} (active capture, verified chain, $F_1 = 0.9434$). Persisting the latest check through \texttt{ForensicEvidenceStore.\allowbreak get\_last\_verification()} prevents the score from dropping after 50 \texttt{COLLECTED} custody log entries.
+
+\section{Digital Forensics and Chain-of-Custody Design}
+Each evidence entry stores canonical JSON, \texttt{payload\_sha256}, UTC ISO-8601 timestamp, provenance (\texttt{src\_ip}, \texttt{src\_port}, \texttt{src\_host}, \texttt{collector}, \texttt{drone\_id}, \texttt{flight\_session\_id}), and linked finding or incident IDs in SQLite WAL plus read-only (\texttt{0444}) files under \texttt{runs/\allowbreak forensics\_vault/}. Chain hashing and local HMAC signing follow:
+{\footnotesize
+\begin{align}
+    \text{entry\_hash}_k &= \text{SHA-256}\!\left(\text{entry\_hash}_{k-1} \;\|\; \text{evidence\_id}_k \;\|\; \text{payload\_sha256}_k \;\|\; \text{ts\_iso}_k\right), \\
+    \text{manifest\_hmac}_k &= \text{HMAC-SHA256}\!\left(K_{\text{0600}},\; \text{entry\_hash}_k \;\|\; \text{file\_sha256}_k\right).
+\end{align}
+}
+\texttt{POST /api/forensics/verify} checks digests, chain links, HMAC tags, and disk hashes, appending \texttt{VERIFIED} or \texttt{TAMPER\_DETECTED} to \texttt{custody\_log}. Analysts can export JSON, JSONL, \texttt{.pcap}, \texttt{.tlog}, Wireshark Lua scripts, PDF~1.4 reports, and incident \texttt{.zip} case bundles.
+
+\section{Dual-Dataset Evaluation Protocol}
+Following Sommer and Paxson~\cite{sommer2010outside} and dataset practices in ALFA~\cite{keipour2021alfa} and RflyMAD~\cite{le2024rflymad}, AeroShield separates \textbf{Dataset~A} (synthetic corpus: 3 benign flights totaling 60.0~s and 1,020 events plus 25 attack variants across \texttt{R001}--\texttt{R014}) from \textbf{Dataset~B} (live benign DVD wire capture). Per-rule scores use standard definitions:
+{\footnotesize
+\begin{equation}
+    \text{Precision} = \frac{TP}{TP + FP}, \quad
+    \text{Recall} = \frac{TP}{TP + FN}, \quad
+    F_1 = \frac{2 \cdot \text{Precision} \cdot \text{Recall}}{\text{Precision} + \text{Recall}}, \quad
+    \text{FPR} = \frac{FP}{FP + TN}.
+\end{equation}
+}
+All tests stay inside the isolated local Docker lab with manual-only Attack Simulator triggers; no traffic leaves the host.

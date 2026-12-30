@@ -1,0 +1,184 @@
+\chapter{Implementation and Live Application Demonstration}
+
+\section{Software Stack and Platform Architecture}
+AeroShield runs a FastAPI backend (\texttt{src/}) serving a React~18, TypeScript, and Vite dashboard (\texttt{frontend/}) on \texttt{http://localhost:5001}. Persistent data lives in SQLite WAL mode (\texttt{runs/aeroshield.db}) and read-only files under \texttt{runs/\allowbreak forensics\_vault/}. The backend stores canonical UTC ISO-8601 timestamps while the UI displays 24-hour IST (\texttt{Asia/Kolkata}, UTC+05:30). Earlier Mission Planner and Fly Console tabs (\texttt{/api/gcs/*}) were removed so the application stays read-only with respect to flight control.
+
+OpenAPI documentation is available at \texttt{/docs}. The REST and WebSocket endpoints group into health and config (\texttt{/health}, \texttt{/api/system/*}, \texttt{/api/auth/whoami}), IDS capture and telemetry (\texttt{/api/ids/*}, \texttt{WS /api/ids/ws}), risk and evaluation (\texttt{/api/risk/explain}, \texttt{/api/evaluation/*}), SOC correlation and PCAP export (\texttt{/api/ids/soc/*}, \texttt{/api/ids/investigation/*}, \texttt{/api/ids/forensics/pcap}), DVD proxy and controls (\texttt{/api/ids/dvd/*}, \texttt{/dvd-proxy/\{site\}} with a styled HTML 502 offline page), vulnerability scanning and posture (\texttt{/api/assessment/*}, \texttt{/api/mitre/ics}, \texttt{/api/posture}), incidents and PDF/ZIP exports (\texttt{/api/incidents/*}, \texttt{/api/reports/*}), digital forensics (\texttt{/api/forensics/*}), and flight lifecycle (\texttt{/api/flight/*}).
+
+\section{Security Overview, Dual Theme, and Attack Surface}
+Figures~\ref{fig:app_ov_dark} and~\ref{fig:app_ov_light} show the Security Overview page in Dark and Light modes (captured live at \texttt{1280$\times$860}). KPI cards report live risk score, active incidents, drone link state, and rule coverage beside the satellite GPS map, attitude indicator, idle suppression counter, and capture rate. Figure~\ref{fig:app_surface} displays the four DVD containers on \texttt{br-e00354803e88}, the four-pillar posture score (36.7 / Grade~F), and the PDF assessment export button.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/01_overview_dark.png}
+    \caption{Security Overview dashboard in Dark Mode showing live passive capture badge, GPS map, attitude horizon, and idle IDS status. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_ov_dark}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/02_overview_light.png}
+    \caption{Security Overview dashboard in Light Mode with persisted PayPal/Splunk-inspired theme switching. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_ov_light}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/13_attack_surface_topology.png}
+    \caption{UAV Attack Surface topology showing exposed DVD services, 13/13 reachable endpoints, and four-pillar Security Posture Score. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_surface}
+\end{figure}
+
+\section{Event-Driven Flight Operations and Post-Flight Sensor Analysis}
+Figure~\ref{fig:app_lifecycle} shows Flight Operations in \texttt{IDLE} state: routine packets are suppressed from flight logs, yet idle security alerts still appear under \texttt{session=NULL}. Selecting \textbf{Analyze} on a row in the IST session ledger (Figure~\ref{fig:app_ledger}) loads all unsampled telemetry into six synchronized Plotly panels (Figure~\ref{fig:app_plots}), making spoofing events (\texttt{R005}, \texttt{R007}, \texttt{R009}, \texttt{R013}) obvious alongside the altitude-colored ground track (Figure~\ref{fig:app_track}) and searchable IST alert/log tables (Figure~\ref{fig:app_logs_tbl}).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/03_flight_ops_lifecycle.png}
+    \caption{Flight Operations view in \texttt{IDLE} state showing suppressed packet counter and continuous idle security alerts in IST. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_lifecycle}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/04_analyze_logs_ledger_verdict.png}
+    \caption{Analyze Logs session ledger displaying single-line IST-stamped flights, sample counts, alert totals, and peak risk. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_ledger}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/05_analyze_logs_sensor_plots.png}
+    \caption{Full-duration interactive Plotly sensor plots (1,363 unsampled points, 13m 3.6s) with mode bands and alert markers (\texttt{R005}, \texttt{R007}, \texttt{R009}, \texttt{R013}). (Live capture, 29 Dec 2026.)}
+    \label{fig:app_plots}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/06_analyze_logs_track_and_range.png}
+    \caption{2D flight ground track colored by altitude with Start, End, and Alert markers alongside exact sensor Min/Avg/Max statistics. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_track}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/07_analyze_logs_alerts_and_telemetry.png}
+    \caption{Session-scoped alerts incurred and searchable full telemetry log table stamped in 24-hour IST. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_logs_tbl}
+\end{figure}
+
+\section{Simulator Integration, Wire Stream, Incidents, and Forensics}
+Figures~\ref{fig:app_sim} and~\ref{fig:app_wire} show the embedded DVD Simulator Console (\texttt{/dvd-proxy/simulator/} with inline SVG sidebar icons, \texttt{stages.db} sync, and the styled HTML 502 offline card added in \texttt{6519622}) and the live \texttt{tshark} packet table. Figures~\ref{fig:app_queue} and~\ref{fig:app_chain} present the faceted Incident Queue and the five-stage investigation detail view connecting packets, alerts, risk math, incident status, and SHA-256 evidence.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/09_simulator_8000.png}
+    \caption{Embedded DVD Simulator Console (port 8000 via \texttt{/dvd-proxy/simulator/}) showing Gazebo 3D arena and synced stage panel. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_sim}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/16_logs_and_traffic.png}
+    \caption{Real-time TShark MAVLink wire stream with source/destination IP attribution, filtering, and PCAP/TLOG/JSONL/CSV exports. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_wire}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/10_incidents_queue.png}
+    \caption{Faceted Incidents \& Correlation Queue with query bar, Activity Timeline histogram, Pivot Facets, and MITRE ICS tags. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_queue}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/11_incident_chain_detail.png}
+    \caption{Five-stage chained investigation workbench (\texttt{INC-UAV-01-R007}) linking wire frames, alerts, risk, incident state, and SHA-256 evidence. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_chain}
+\end{figure}
+
+Figures~\ref{fig:app_forensics} and~\ref{fig:app_custody} show the Digital Forensics browser (hash chain, HMAC signature, provenance JSON, incident pivot, and trust-boundary note) and the append-only IST Chain of Custody audit log.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/14_forensics_vault.png}
+    \caption{Digital Forensics Evidence Browser verifying SHA-256 chain integrity and local HMAC-SHA256 signatures. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_forensics}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/15_forensics_custody_ist.png}
+    \caption{Append-only Chain of Custody audit table recording \texttt{VERIFIED} and \texttt{COLLECTED} actions in IST. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_custody}
+\end{figure}
+
+\section{Vulnerability Findings, Attack Simulator, and System Controls}
+Table~\ref{tab:va_findings} lists the eight read-only vulnerability findings found against DVD, shown in the UI in Figure~\ref{fig:app_va}. Figures~\ref{fig:app_atk} through~\ref{fig:app_cfg} cover the manual-only 14-rule Attack Simulator, the separated Dataset~A/B evaluation screen, the DVD bridge services list, Simulator Flight Controls, and System Configuration with the Risk Engine v2.0 inspector.
+
+\begin{table}[H]
+\centering
+\scriptsize
+\caption{Live Read-Only Vulnerability Assessment Findings Against DVD.}
+\label{tab:va_findings}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\textbf{ID} & \textbf{Finding} & \textbf{Class} & \textbf{CVSS v3.1} & \textbf{ATT\&CK ICS} \\
+\midrule
+\texttt{VA-MAV-001} & Unencrypted \& unsigned MAVLink links & CONFIRMED & 8.8 (HIGH) & \texttt{T0830} \\
+\texttt{VA-COMP-002} & Exposed Companion Web UI (\texttt{HTTP :3000}) & CONFIRMED & 8.1 (HIGH) & \texttt{T0886} \\
+\texttt{VA-FC-006} & Weak FC safety/failsafe params (\texttt{FENCE\_ENABLE=0}) & CONFIRMED & 7.5 (HIGH) & \texttt{T0838} \\
+\texttt{VA-SSH-003} & Exposed Companion SSH (\texttt{TCP :2223}) & POTENTIAL & 6.5 (MED) & \texttt{T0886} \\
+\texttt{VA-API-009} & AeroShield optional local auth mode & POTENTIAL & 6.5 (MED) & \emph{Unmapped} \\
+\texttt{VA-RTSP-004} & Exposed RTSP Camera Stream (\texttt{TCP :554}) & POTENTIAL & 5.3 (MED) & \texttt{T0842} \\
+\texttt{VA-SIM-005} & Unauthenticated Simulator / Gazebo (\texttt{:8000/:8080}) & INFO & --- & \emph{Unmapped} \\
+\texttt{VA-NET-008} & Docker bridge network isolation audit & INFO & --- & \emph{Unmapped} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/12_vulnerabilities_findings.png}
+    \caption{Vulnerability Assessment Findings panel showing classification counts, CVSS v3.1 badges, filters, and PDF report export. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_va}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/17_lab_attack_simulator.png}
+    \caption{Manual-only Attack Simulator mapping rules \texttt{R001}--\texttt{R014} to DVD attack vectors, attacker containers, and solution references. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_atk}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/18_evaluation_replay.png}
+    \caption{Detection Accuracy \& False-Positive Evaluation UI strictly separating Dataset~A (synthetic) from Dataset~B (live DVD wire). (Live capture, 29 Dec 2026.)}
+    \label{fig:app_eval}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/19_services_ports.png}
+    \caption{DVD Docker bridge containers and exposed service port status panel with live capture controls. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_ports}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/20_simulator_flight_controls.png}
+    \caption{Simulator Flight Controls aligned to DVD Stages~1--4 with live \texttt{stages.db} sync and verified reset controls. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_ctrls}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{figures/app/21_system_config.png}
+    \caption{System Configuration, live health checks, runtime threshold overrides, RBAC auth status, and Risk Engine v2.0 inspector. (Live capture, 29 Dec 2026.)}
+    \label{fig:app_cfg}
+\end{figure}
+
+\section{Reproducible Deployment}
+Startup and shutdown scripts (\texttt{scripts/start\_aeroshield.sh} and \texttt{scripts/stop\_aeroshield.sh [--with-dvd]}) start the containers, wire companion telemetry outputs, and launch passive \texttt{tshark} capture. All source code described here is pushed to \texttt{github.com/ramananubhav/AeroShield} at commit \texttt{6519622} (after \texttt{a1b7f0d} and \texttt{d2faeec}).

@@ -1,0 +1,28 @@
+\chapter{Conclusion, Limitations, and Future Scope}
+
+\section{Conclusion}
+AeroShield puts vulnerability assessment, passive intrusion detection, risk scoring, incident tracking, and digital forensics inside one platform built around Damn Vulnerable Drone (DVD). It sniffs DVD's isolated Docker bridge through a read-only \texttt{AF\_PACKET}, cBPF, and \texttt{tshark} sidecar, keeps unarmed idle telemetry out of flight logs while leaving security rules running, scores alerts with Risk Fusion v2.0, maps applicable rules to MITRE ATT\&CK for ICS, and stores evidence in a SHA-256 and HMAC-SHA256 vault.
+
+On commit \texttt{6519622}, Dataset~A reached \textbf{89.3\% precision}, \textbf{100.0\% recall}, \textbf{94.3\% F1-score}, and \textbf{2.258~ms median latency}. Live benign DVD traffic (Dataset~B: 406 events; post-fix Stage~1 check: 2,479 packets and 261 events) generated \textbf{0 false-positive alerts}. All \textbf{5,096} live forensic records verified intact. Test runs passed \textbf{435/435} on the full suite (pre-\texttt{d2faeec} calibration), \textbf{115/115} after \texttt{d2faeec}, and \textbf{90/90} after \texttt{6519622}.
+
+\section{Limitations and Threats to Validity}
+Six real limitations apply to these results:
+
+\begin{enumerate}
+    \item \textbf{Simulated lab only.} All numbers come from DVD/ArduCopter SITL and synthetic scripts. Live RF jamming, GNSS multipath, wind gusts~\cite{quinonez2020savior,kim2019rvfuzzer}, and acoustic MEMS attacks~\cite{son2015rocking,trippel2017walnut} were not tested on hardware.
+    \item \textbf{\texttt{R006} synthetic false positives.} Without authenticated operator-intent context, \texttt{R006} produced 3 benign false positives on Dataset~A (\texttt{P=0.40}, \texttt{F1=0.57}).
+    \item \textbf{Pure MAVFTP flood trade-off.} Setting \texttt{event=None} on \texttt{FILE\_TRANSFER\_PROTOCOL} (\texttt{msgid=110}) from \texttt{sysid} $\in \{1,255\}$ removed Stage~1 boot false alarms while keeping frames in logs and PCAP. A flood made purely of spoofed MAVFTP packets would bypass \texttt{R005}, though telemetry/command floods and rogue \texttt{sysid} MAVFTP still trigger alerts.
+    \item \textbf{Local HMAC key boundary.} The \texttt{0600} keyfile (\texttt{runs/.forensics\_key}) detects accidental edits and out-of-band SQLite tampering. It cannot stop a root attacker who controls both the database and the keyfile.
+    \item \textbf{Optional local authentication.} For local lab convenience, \texttt{AEROSHIELD\_AUTH\_MODE} defaults to \texttt{optional} (\texttt{VA-API-009}, CVSS~6.5). Shared-network deployments need enforced API keys and TLS termination.
+    \item \textbf{Saved artifacts and startup quirks.} The committed \texttt{DETECTION\_\allowbreak EVALUATION.md} file is still dated 27 Dec 2026 (reported separately from the 30 Dec in-memory Dataset~A run). DVD's hardcoded \texttt{sleep 15 \&\& node server.js} can exit silently on slow cold boots, two upstream Gazebo thumbnails return 404, and running \texttt{tests/\allowbreak test\_research\_grade.py} alone hits an existing \texttt{scanner $\leftrightarrow$ core.db} circular import.
+\end{enumerate}
+
+\section{Future Scope}
+Five concrete improvements follow from those gaps:
+\begin{enumerate}
+    \item Add operator-intent correlation and transition hysteresis to \texttt{R006} to push Dataset~A precision above 90\%.
+    \item Test optional out-of-band EKF/CUSUM residuals, modeled after SAVIOR~\cite{quinonez2020savior}, to catch slow bias injection.
+    \item Evaluate replay behavior against public UAV datasets including UAV-NIDD~\cite{hadi2025uavnidd}, ALFA~\cite{keipour2021alfa}, and RflyMAD~\cite{le2024rflymad}, plus isolated physical ArduCopter hardware.
+    \item Move forensic signing to an external KMS/HSM with WORM manifest replication, enforce RBAC and TLS, and add a \texttt{gzweb} retry loop inside \texttt{start\_aeroshield.sh}.
+    \item Refresh the saved \texttt{reports/evaluation/} files and Section~4 screenshots, fix the \texttt{scanner $\leftrightarrow$ core.db} circular import, and extend passive dissection to PX4 and multi-UAV fleets.
+\end{enumerate}

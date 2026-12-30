@@ -1,6 +1,7 @@
 """Reverse HTTP + WebSocket proxy for Damn Vulnerable Drone hosted web consoles."""
 
 import asyncio
+import html
 import re
 import subprocess
 from typing import Dict
@@ -410,6 +411,57 @@ async def _proxy_http(site: str, path: str, request: Request) -> Response:
             content=body if body else None,
         )
     except Exception as exc:
+        accept = request.headers.get("accept", "").lower()
+        if "text/html" in accept:
+            safe_site = html.escape(site)
+            safe_target = html.escape(base_url)
+            safe_err = html.escape(str(exc) or type(exc).__name__)
+            offline_html = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>DVD {safe_site} Offline</title>
+<style>
+  body {{ margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+    background:#0b1220; color:#e2e8f0; font-family:Inter,system-ui,sans-serif; padding:24px; }}
+  .card {{ max-width:520px; width:100%; background:#111b2e; border:1px solid #24324a;
+    border-radius:12px; padding:24px 28px; box-shadow:0 12px 32px rgba(0,0,0,.35); }}
+  h1 {{ margin:0 0 8px; font-size:18px; color:#f8fafc; }}
+  p {{ margin:0 0 12px; font-size:13px; line-height:1.5; color:#94a3b8; }}
+  code {{ display:block; background:#09101c; border:1px solid #1e293b; border-radius:8px;
+    padding:10px 12px; font-size:12px; color:#fda4af; overflow-wrap:anywhere; margin-bottom:16px; }}
+  button {{ background:#2563eb; color:#fff; border:0; border-radius:8px; padding:9px 16px;
+    font-size:13px; font-weight:600; cursor:pointer; }}
+  button:hover {{ background:#1d4ed8; }}
+  .muted {{ font-size:12px; color:#64748b; margin-left:12px; }}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>DVD {safe_site.title()} is unavailable</h1>
+    <p>AeroShield could not reach <strong>{safe_target}</strong>. The Damn Vulnerable Drone container may still be starting up or stopped.</p>
+    <code>{safe_err}</code>
+    <button onclick="location.reload()">Retry Now</button>
+    <span class="muted">Auto-retrying in <span id="cd">5</span>s…</span>
+  </div>
+  <script>
+    let n = 5;
+    setInterval(() => {{
+      n -= 1;
+      const el = document.getElementById('cd');
+      if (el) el.textContent = String(Math.max(0, n));
+      if (n <= 0) location.reload();
+    }}, 1000);
+  </script>
+</body>
+</html>"""
+            return Response(
+                content=offline_html.encode("utf-8"),
+                status_code=502,
+                media_type="text/html; charset=utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
         raise HTTPException(status_code=502, detail=f"DVD upstream {site} unreachable: {exc}") from exc
 
     resp_headers = {}

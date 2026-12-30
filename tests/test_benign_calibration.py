@@ -115,3 +115,45 @@ def test_r011_suppresses_cold_boot_gps_warmup_but_fires_on_post_lock_jamming():
     # After reset (next cold boot), warm-up is suppressed again until lock returns
     cp.reset()
     assert _check_gps(40.0, 0, 0) == []
+
+
+def test_tshark_stage1_mavftp_and_gcs_handshake_do_not_false_alert():
+    import json
+    from src.ingestion.tshark_stream import parse_tshark_ek_line
+
+    def _ek(src_ip: str, msgid: int, sysid: int, compid: int) -> str:
+        return json.dumps({
+            "layers": {
+                "frame": {"frame_frame_time_epoch": "1798664121.272", "frame_frame_len": "110"},
+                "ip": {"ip_ip_src": src_ip, "ip_ip_dst": "10.13.0.1"},
+                "udp": {"udp_udp_srcport": "14550", "udp_udp_dstport": "14550"},
+                "mavlink_proto": {
+                    "mavlink_proto_mavlink_proto_msgid": str(msgid),
+                    "mavlink_proto_mavlink_proto_sysid": str(sysid),
+                    "mavlink_proto_mavlink_proto_compid": str(compid),
+                    "mavlink_proto_mavlink_proto_sequence": "1",
+                    "mavlink_proto_mavlink_proto_magic": "0xfd",
+                },
+            }
+        })
+
+    # Legitimate MAVFTP (msgid=110) from FC/companion (1) or GCS (255) stays visible in logs without IDS event
+    ftp_fc = parse_tshark_ek_line(_ek("10.13.0.3", 110, 1, 1))[0]
+    assert ftp_fc["wire_meta"]["msg_type"] == "FILE_TRANSFER_PROTOCOL"
+    assert ftp_fc["event"] is None
+
+    ftp_gcs = parse_tshark_ek_line(_ek("10.13.0.4", 110, 255, 230))[0]
+    assert ftp_gcs["wire_meta"]["msg_type"] == "FILE_TRANSFER_PROTOCOL"
+    assert ftp_gcs["event"] is None
+
+    # Rogue sysid=99 sending MAVFTP still reaches IDS (triggers R004)
+    ftp_rogue = parse_tshark_ek_line(_ek("10.13.0.4", 110, 99, 190))[0]
+    assert ftp_rogue["event"] is not None
+    assert ftp_rogue["event"].direction == "UNKNOWN"
+
+    # Standard GCS (sysid=255) Stage 1 handshake messages stay visible without tripping false R004
+    for msgid in (4, 40, 43, 47, 51, 111):
+        res = parse_tshark_ek_line(_ek("10.13.0.4", msgid, 255, 230))[0]
+        assert res["event"] is None
+        assert res["wire_meta"]["msg_type"] != f"MSG_{msgid}"
+

@@ -49,6 +49,7 @@ _MAVLINK_MSG_NAMES: Dict[int, str] = {
     0: "HEARTBEAT",
     1: "SYS_STATUS",
     2: "SYSTEM_TIME",
+    4: "PING",
     11: "SET_MODE",
     20: "PARAM_REQUEST_READ",
     21: "PARAM_REQUEST_LIST",
@@ -63,12 +64,14 @@ _MAVLINK_MSG_NAMES: Dict[int, str] = {
     35: "RC_CHANNELS_SCALED",
     36: "SERVO_OUTPUT_RAW",
     39: "MISSION_ITEM",
+    40: "MISSION_REQUEST",
     42: "MISSION_CURRENT",
     43: "MISSION_REQUEST_LIST",
     44: "MISSION_COUNT",
     45: "MISSION_CLEAR_ALL",
     47: "MISSION_ACK",
     49: "GPS_GLOBAL_ORIGIN",
+    51: "MISSION_REQUEST_INT",
     62: "NAV_CONTROLLER_OUTPUT",
     65: "RC_CHANNELS",
     66: "REQUEST_DATA_STREAM",
@@ -77,6 +80,7 @@ _MAVLINK_MSG_NAMES: Dict[int, str] = {
     75: "COMMAND_INT",
     76: "COMMAND_LONG",
     77: "COMMAND_ACK",
+    110: "FILE_TRANSFER_PROTOCOL",
     111: "TIMESYNC",
     116: "SCALED_IMU2",
     125: "POWER_STATUS",
@@ -544,7 +548,7 @@ def parse_tshark_ek_line(
         # while rogue sysids (e.g. 99) remain UNKNOWN and R006/R008/R013/R014 still fire.
         direction = (
             "UPSTREAM"
-            if sysid == 255 and msgid in (11, 20, 21, 23, 39, 44, 45, 66, 73, 75, 76, 84, 86)
+            if sysid == 255 and msgid in (4, 11, 20, 21, 23, 39, 40, 43, 44, 45, 47, 51, 66, 73, 75, 76, 84, 86, 110, 111)
             else "UNKNOWN"
         )
         event: Optional[UAVEvent] = UAVEvent(
@@ -595,6 +599,16 @@ def parse_tshark_ek_line(
             # while command/control frames from compid=191 continue to hit L1/L3 IDS rules.
             wire_meta["msg_type"] = "COMPANION_SYSTEM_TIME" if msgid == 2 else "COMPANION_TIMESYNC"
             event = None
+
+        elif msgid == 110:
+            # Legitimate MAVFTP parameter/file transfer bursts (e.g. MAVProxy @PARAM/param.pck
+            # on Stage 1 boot). Remain visible in Telemetry Logs & PCAP without tripping R004/R005;
+            # rogue sysids (e.g. 99) still pass through to the IDS rules.
+            wire_meta["msg_type"] = "FILE_TRANSFER_PROTOCOL"
+            if sysid in (1, 255):
+                event = None
+            else:
+                event.event_type = "FILE_TRANSFER_PROTOCOL"
 
         elif msgid == 33:  # GLOBAL_POSITION_INT
             lat_i = _mp_float(mp, "GLOBAL_POSITION_INT_lat", default=0.0) or 0.0
@@ -1060,8 +1074,8 @@ class TSharkLiveStream:
                 stderr=subprocess.PIPE,
                 bufsize=0,
             )
-            # Wait briefly for global pcap header (24 bytes) to verify AF_PACKET bound cleanly
-            deadline = time.time() + 4.0
+            # Wait for global pcap header (24 bytes) to verify AF_PACKET bound cleanly
+            deadline = time.time() + 10.0
             hdr = b""
             assert self._sidecar_proc.stdout is not None
             fd = self._sidecar_proc.stdout.fileno()
@@ -1075,14 +1089,22 @@ class TSharkLiveStream:
                 elif self._sidecar_proc.poll() is not None:
                     break
             if len(hdr) != 24 or hdr[:4] != _PCAP_GLOBAL_HDR[:4]:
+                stderr_stream = self._sidecar_proc.stderr
                 err = ""
-                if self._sidecar_proc.stderr:
+                if stderr_stream is not None:
                     try:
-                        err = self._sidecar_proc.stderr.read().decode("utf-8", errors="replace").strip()
+                        sfd = stderr_stream.fileno()
+                        chunks: List[bytes] = []
+                        while select.select([sfd], [], [], 0.15)[0]:
+                            chunk = os.read(sfd, 4096)
+                            if not chunk:
+                                break
+                            chunks.append(chunk)
+                        err = b"".join(chunks).decode("utf-8", errors="replace").strip()
                     except Exception:
                         pass
-                self.last_error = f"Docker bridge capture init failed: {err or 'no pcap header'}"
                 self._terminate_sidecar()
+                self.last_error = f"Docker bridge capture init failed: {err or 'no pcap header'}"
                 return False
 
             if self._tshark_proc and self._tshark_proc.stdin:
